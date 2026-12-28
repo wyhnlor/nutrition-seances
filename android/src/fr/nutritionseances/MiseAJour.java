@@ -63,7 +63,7 @@ final class MiseAJour {
     return new ByteArrayInputStream(b);
   }
 
-  String depot() { return p.getString("depot", ""); }
+  String depot() { return p.getString("depot", "wyhnlor/nutrition-seances"); }
   void depot(String d) { p.edit().putString("depot", d).putInt("mauvaise", 0).commit(); }
 
   /** Résultat : 1 mise à jour prête, 0 déjà à jour, -1 échec, -2 il faut un nouvel APK. */
