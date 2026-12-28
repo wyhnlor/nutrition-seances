@@ -1,0 +1,647 @@
+{
+const C = window.Calc, $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const num = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
+const f = (v, d) => (v ?? 0).toLocaleString('fr-FR', { maximumFractionDigits: d ?? (Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2) });
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const auj = () => C.iso(new Date());
+const dateFr = (d, o = { weekday: 'long', day: 'numeric', month: 'long' }) => C.jour(d).toLocaleDateString('fr-FR', o);
+const court = d => dateFr(d, { day: 'numeric', month: 'short' });
+const norm = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/œ/g, 'oe');
+const clone = o => JSON.parse(JSON.stringify(o));
+
+/* ---------- Données ---------- */
+const docs = {};          // id -> document
+const attente = new Map(); // id -> dernière version à écrire
+let col = null, local = false, pret = false, enCours = false;
+const CLE = 'nutrition-seances-v1';
+const NATIF = window.Natif || null; // présent seulement dans l'appli Android
+
+const note = t => { $('#note').hidden = !t; $('#note').textContent = t || ''; };
+let tt; const toast = t => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => e.classList.remove('on'), 2600); };
+
+const ecrire = async () => {
+  if (enCours) return; enCours = true;
+  while (attente.size) {
+    const [id, v] = attente.entries().next().value;
+    try {
+      for (let essai = 0; ; essai++) {
+        try { v ? await col.doc(id).set(v) : await col.doc(id).delete(); break; }
+        catch (e) { if (essai >= 2 || !['unavailable', 'resource_exhausted'].includes(e?.code)) throw e; await new Promise(r => setTimeout(r, 1500 * (essai + 1))); }
+      }
+      if (attente.get(id) === v) attente.delete(id);
+      note('');
+    } catch (e) {
+      note(e?.code === 'quota_exceeded' ? 'Espace de sauvegarde plein : la dernière modification n\'est pas enregistrée.' : 'La dernière modification n\'est pas encore enregistrée. Vérifie ta connexion : je réessaie à la prochaine saisie.');
+      break;
+    }
+  }
+  enCours = false;
+};
+const put = (id, v) => {
+  if (!pret) { toast('Tes données ne sont pas encore chargées, réessaie dans un instant.'); return false; }
+  if (v) docs[id] = v; else delete docs[id];
+  if (NATIF) { if (!NATIF.ecrire(JSON.stringify(docs))) note('Le téléphone n\'a pas pu enregistrer la dernière modification. Vérifie l\'espace libre.'); }
+  else if (local) { try { localStorage.setItem(CLE, JSON.stringify(docs)); } catch { note('Ce navigateur refuse la sauvegarde.'); } }
+  else { attente.set(id, v ? clone(v) : null); ecrire(); }
+  return true;
+};
+const tous = k => Object.values(docs).filter(d => d.k === k);
+
+const ouvrirStock = async () => {
+  if (NATIF) {
+    // Fichier illisible : on n'ouvre pas l'écriture, pour ne pas écraser ce qui existe.
+    try { Object.assign(docs, JSON.parse(NATIF.lire() || '{}')); pret = true; } catch { note('Tes données n\'ont pas pu être lues. Ferme et rouvre l\'appli, rien n\'a été effacé.'); }
+    return rendre();
+  }
+  const enLocal = msg => {
+    local = pret = true;
+    try { Object.assign(docs, JSON.parse(localStorage.getItem(CLE) || '{}')); } catch { }
+    note(msg); rendre();
+  };
+  if (!window.claude?.use) return enLocal('Mode local : tes données restent dans ce navigateur.');
+  const lent = setTimeout(() => note('La sauvegarde ne répond pas encore. Patiente ou vérifie ta connexion.'), 10000);
+  try {
+    const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
+    const id = db && user ? await user.id() : null;
+    if (!id) { clearTimeout(lent); return enLocal('Sauvegarde en ligne indisponible : tes données restent dans ce navigateur.'); }
+    col = db.collection('data/users/' + id);
+    col.onSnapshot(s => {
+      const vus = new Set();
+      for (const d of s.docs) { vus.add(d.id); if (!attente.has(d.id) && !(brouillon && brouillon.id === d.id)) docs[d.id] = clone(d.data()); }
+      if (!s.metadata.fromCache) {
+        for (const id of Object.keys(docs)) if (!vus.has(id) && !attente.has(id) && !(brouillon && brouillon.id === id)) delete docs[id];
+        if (!pret) { pret = true; clearTimeout(lent); note(''); }
+      }
+      rafraichir();
+    }, () => { clearTimeout(lent); pret = false; note('Connexion à la sauvegarde perdue. Recharge la page pour continuer.'); });
+  } catch { clearTimeout(lent); enLocal('Sauvegarde en ligne indisponible : tes données restent dans ce navigateur.'); }
+};
+
+/* ---------- Aliments ---------- */
+let base = [], parCode = new Map();
+const chargerAliments = async () => {
+  const r = await (await fetch('foods.json')).json();
+  base = r.map(([id, n, ray, v, x]) => { n = n.replace(/, pulpe(?=,)/, ''); return { id, n, ray, v, x, q: norm(n) }; });
+  parCode = new Map(base.map(a => [a.id, a]));
+};
+const aliment = id => parCode.get(id) || (docs[id] ? { ...docs[id], id, v: 1, perso: true } : null);
+const lignesDe = j => Object.values(j?.m || {}).flat().map(l => ({ l, x: aliment(l.f)?.x, g: l.g })).filter(l => l.x);
+const PORTIONS = [
+  [/^huile/, [['1 c. à café', 5], ['1 c. à soupe', 10]]], [/^sel /, [['1 pincée', .5], ['1 c. à café', 5]]], [/levure alim|germe de ble|sesame, gr|lin, |chia|cacao/, [['1 c. à café', 4], ['1 c. à soupe', 10]]],
+  [/spiruline|sechee ou desh/, [['1 c. à café', 3], ['1 feuille', 2.5]]], [/beurre de caca|tahin|confiture|sirop d|houmous|guacamole|margarine|ketchup|sauce|moutarde|harissa/, [['1 c. à café', 8], ['1 c. à soupe', 18]]],
+  [/noix du bresil/, [['1 noix', 5]]], [/^(amande|noix|noisette|cacahuete|pistache|tournesol|pignon)/, [['1 poignée', 30]]], [/^boisson|^jus|^eau|^the|^cafe|biere|^vin|nectar/, [['1 verre', 200], ['1 bol', 300], ['1 bouteille', 500]]],
+  [/pain de mie|biscotte|tartine/, [['1 tranche', 30], ['2 tranches', 60]]], [/^pain/, [['1 tranche', 40], ['1/4 de baguette', 63]]], [/flocon|muesli|petales|cereales/, [['1 bol', 50]]],
+  [/tofu soyeux|dessert/, [['1 pot', 100], ['1 grand pot', 200]]], [/tofu|tempeh|seitan/, [['1 portion', 100], ['1 bloc', 200]]], [/steak|galette|nuggets|hache|boulette|escalope|saucisse/, [['1 pièce', 90], ['2 pièces', 180]]],
+  [/(riz|pates|quinoa|boulgour|couscous|semoule|lentille|haricot (rouge|blanc)|pois chiche).*cuit/, [['1 petite assiette', 150], ['1 assiette', 250]]],
+  [/chocolat/, [['1 carré', 10], ['1 rangée', 30]]], [/pomme de terre|patate/, [['1 moyenne', 150], ['1 assiette', 250]]], [/, seche$|, sec$/, [['1 poignée', 30], ['1 portion', 70]]], [/^(banane|pomme|orange|poire|peche|nectarine)/, [['1 fruit', 130]]], [/kiwi|clementine|abricot|prune|figue/, [['1 fruit', 75]]], [/datte/, [['1 datte', 8]]], [/avocat/, [['1/2 avocat', 80], ['1 avocat', 160]]],
+  [/soupe/, [['1 bol', 300]]], [/pizza/, [['1/2 pizza', 200], ['1 pizza', 400]]], [/, (cru|crue|crus|crues)$/, [['1 portion', 150], ['1 petite portion', 80]]]
+];
+const portions = a => a.por ? [[a.porN || '1 portion', a.por]] : (PORTIONS.find(([r]) => r.test(norm(a.n)))?.[1] || [['1 portion', 150]]);
+const REPAS = [['pd', 'Petit-déjeuner'], ['dj', 'Déjeuner'], ['dn', 'Dîner'], ['co', 'Collations']];
+const profil = () => docs.profil || {};
+const supps = () => tous('c');
+
+/* Aliments végétaux proposés pour combler un manque : [code, grammes, portion] */
+const IDEES = [['20589', 200, 'une assiette'], ['20587', 200, 'une assiette'], ['20507', 150], ['20503', 150], ['20502', 150], ['20904', 125, 'un demi-bloc'], ['20917', 100], ['20591', 100], ['9341', 180], ['9311', 50, 'un bol'], ['9103', 180], ['7110', 80, 'deux tranches'],
+  ['15000', 30, 'une poignée'], ['15005', 30, 'une poignée'], ['15008', 5, 'une noix'], ['15055', 30, 'une poignée'], ['15011', 30, 'une poignée'], ['15203', 20, 'une c. à soupe'], ['15034', 10, 'une c. à soupe, moulues'], ['15047', 15, 'une c. à soupe'], ['15202', 20],
+  ['20027', 150], ['20219', 150], ['20006', 150], ['20221', 150], ['4102', 200], ['20009', 100], ['20087', 100], ['13021', 80, 'un fruit'], ['13034', 150, 'un fruit'], ['13005', 120, 'un fruit'], ['13004', 80, 'un demi'], ['20125', 100], ['17130', 10, 'une c. à soupe'],
+  ['17180', 5, 'une c. à café'], ['17110', 10, 'une c. à soupe'], ['9660', 10, 'une c. à soupe'], ['11009', 10, 'une c. à soupe'], ['18901', 250, 'un grand verre'], ['20037', 150], ['13013', 40], ['11014', 10], ['18100', 10], ['31074', 20, 'deux carrés']];
+const idees = k => {
+  const i = C.IX[k];
+  return IDEES.map(([id, g, p]) => ({ a: aliment(id), g, p })).filter(o => o.a?.x[i] > 0).map(o => ({ ...o, q: o.a.x[i] * o.g / 100 })).sort((a, b) => b.q - a.q).slice(0, 4);
+};
+const CONSEIL = {
+  b12: 'Sert aux globules rouges et au système nerveux. Aucun aliment végétal n\'en apporte de façon fiable (ni les algues, ni la spiruline) : en vegan, un complément ou des produits enrichis sont indispensables, tous les jours ou à forte dose une fois par semaine.',
+  d: 'Sert aux os, aux muscles et à l\'immunité. Le soleil en produit l\'été, mais très peu en France d\'octobre à mars, et l\'appli ne compte pas cette part. Champignons et produits enrichis aident un peu ; un complément (D2 ou D3 de lichen) est souvent utile l\'hiver.',
+  i: 'Indispensable à la thyroïde. Le plus simple est de saler avec du sel iodé, sans augmenter la dose. Les algues en contiennent des quantités très variables, le kombu parfois beaucoup trop : évite d\'en manger tous les jours.',
+  fe: 'Transporte l\'oxygène, donc joue sur ton endurance et ta récupération. Le fer végétal s\'absorbe moins bien : ajoute de la vitamine C au même repas (citron, kiwi, poivron) et garde thé et café à distance des repas. Pas de complément sans prise de sang.',
+  zn: 'Immunité, cicatrisation, synthèse des protéines. Les phytates des céréales et légumineuses freinent son absorption, d\'où une cible plus haute. Trempage, germination, pain au levain et tempeh l\'améliorent.',
+  ca: 'Os et contraction musculaire. Compte surtout sur les boissons végétales enrichies (à secouer), le tofu au calcium, le chou frisé, les amandes et certaines eaux. Les épinards en contiennent, mais tu l\'absorbes mal.',
+  se: 'Antioxydant, utile à la thyroïde. Les sols européens en sont pauvres. Une noix du Brésil suffit souvent ; pas plus de deux ou trois par jour, car l\'excès est toxique.',
+  ala: 'Oméga-3 essentiel. Une cuillère de lin moulu, de chia ou d\'huile de colza par jour couvre le besoin.',
+  epa: 'Les végétaux terrestres n\'en contiennent pas et le corps en fabrique peu à partir de l\'ALA. L\'huile de microalgues est la source vegan ; à considérer surtout si tu manges peu d\'ALA.',
+  prot: 'Entretien et construction musculaire. Répartis-les sur la journée et varie légumineuses, soja et céréales. La cible dépend de ton poids et se règle dans le profil.',
+  b2: 'Production d\'énergie. Souvent basse sans laitages : levure alimentaire, amandes, champignons et boissons enrichies aident.',
+  a: 'Vision, peau, immunité. Les légumes orange et vert foncé en fournissent sous forme de bêta-carotène, mieux absorbé avec un peu de gras.',
+  c: 'Antioxydant, aide à absorber le fer. Mange chaque jour un fruit ou un légume cru.', e: 'Protège les graisses des cellules. Huiles de germe de blé ou de tournesol, amandes, graines de tournesol.',
+  k1: 'Coagulation. Une portion de légumes verts suffit. Demande un avis médical avant de changer tes apports si tu prends un anticoagulant de type AVK.', b1: 'Transforme les glucides en énergie. Céréales complètes et légumineuses.', b3: 'Énergie. Une partie vient des protéines : l\'appli en ajoute une estimation.',
+  b5: 'Énergie et hormones. Avocat, champignons, légumineuses.', b6: 'Métabolisme des protéines. Banane, pois chiches, pommes de terre.', b9: 'Renouvellement des cellules. Légumineuses et légumes verts.',
+  mg: 'Muscles et système nerveux. Graines, oléagineux, cacao, céréales complètes, légumineuses.', k: 'Contraction musculaire et tension artérielle. Fruits, légumes, pommes de terre, légumineuses.', p: 'Os et énergie, rarement insuffisant.',
+  cu: 'Aide à utiliser le fer. Oléagineux, légumineuses, cacao.', mn: 'Antioxydant, très présent dans les céréales complètes.', la: 'Oméga-6 essentiel, présent dans les huiles de tournesol et de soja.',
+  fibres: 'Transit et microbiote. Augmente progressivement, en buvant assez.', ags: 'À limiter : huile de coco, huile de palme, viennoiseries, simili-fromages.', na: 'À limiter. Les simili-carnés, sauces, pain et bouillons en contiennent beaucoup. Après une séance avec forte transpiration, le besoin monte.'
+};
+const ETATS = { bas: 'Insuffisant', juste: 'Un peu juste', flou: 'Donnée incertaine', ok: 'Couvert', haut: 'Trop élevé' };
+
+/* ---------- État de l'écran ---------- */
+let ui = { tab: 'nutrition', n: 'journal', s: 'seances', d: auj(), per: 7, filtre: 'tous', sem: C.lundi(auj()), exo: null, mes: 'rm', grp: 'Jambes', vegan: true };
+let brouillon = null; // séance ou programme ouvert dans l'éditeur
+let vivant = null;    // ResizeObserver du graphique
+const SOUS = { nutrition: [['journal', 'Journal'], ['bilan', 'Bilan vitamines'], ['supp', 'Compléments'], ['produits', 'Mes produits']], seances: [['seances', 'Séances'], ['progres', 'Progression'], ['volume', 'Volume'], ['exos', 'Exercices']] };
+window.claude?.hot?.snapshot?.(() => ({ ui }));
+
+let sale = false;
+const occupe = () => $('#dlg').open || (document.activeElement && $('#vue').contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName));
+const rafraichir = () => { if (occupe()) sale = true; else { sale = false; rendre(); } };
+document.addEventListener('focusout', () => setTimeout(() => { if (sale && !occupe()) { sale = false; rendre(); } }, 0));
+
+const rendre = () => {
+  cacheExos = null;
+  const cle = ui.tab === 'nutrition' ? 'n' : 's';
+  for (const k of ['nutrition', 'seances']) ui.tab === k ? $('#nav-' + k).setAttribute('aria-current', 'page') : $('#nav-' + k).removeAttribute('aria-current');
+  $('#sub').innerHTML = SOUS[ui.tab].map(([k, n]) => `<button data-a="sous:${k}" ${ui[cle] === k ? 'aria-current="page"' : ''}>${n}</button>`).join('');
+  if (vivant) { vivant.disconnect(); vivant = null; }
+  if (!pret && !Object.keys(docs).length) return;
+  if (ui.tab === 'nutrition' && !base.length) { $('#vue').innerHTML = '<p class="vide">Chargement de la table des aliments…</p>'; return; }
+  const ouverts = $$('details[open][id]').map(d => d.id);
+  $('#vue').innerHTML = (ui.tab === 'nutrition' ? { journal: vJournal, bilan: vBilan, supp: vSupp, produits: vProduits }[ui.n] : brouillon ? (brouillon.k === 's' ? vSeance : vProg) : { seances: vSeances, progres: vProgres, volume: vVolume, exos: vExos }[ui.s])();
+  ouverts.forEach(id => { const d = document.getElementById(id); if (d) d.open = true; });
+  if (ui.tab === 'seances' && !brouillon && ui.s === 'progres') tracerProgres();
+  if (ui.tab === 'seances' && !brouillon && ui.s === 'volume') tracerVolume();
+};
+
+/* ---------- Nutrition : journal ---------- */
+const jourDoc = d => docs['j-' + d] || { k: 'j', d, m: {} };
+const total = d => {
+  const s = C.somme(lignesDe(jourDoc(d))), sp = C.apportSupp(supps(), d).o;
+  return C.NUT.map((n, i) => s.lo[i] + (sp[n.k] || 0));
+};
+const barre = (nom, v, t, u, cl = '') => `<div class="${cl}"><div class="row sp"><span>${nom}</span><span class="sm">${f(v, v < 10 ? 1 : 0)} / ${f(t, 0)} ${u}</span></div><div class="bar"><i style="width:${Math.min(100, t ? v / t * 100 : 0)}%"></i></div></div>`;
+const vJournal = () => {
+  const j = jourDoc(ui.d), v = total(ui.d), T = C.cibles(profil()), I = C.IX, kc = v[0], reste = T.kcal.t - kc, tour = 2 * Math.PI * 86;
+  const lbl = ui.d === auj() ? 'Aujourd\'hui' : ui.d === C.plus(auj(), -1) ? 'Hier' : dateFr(ui.d, { weekday: 'short', day: 'numeric', month: 'short' });
+  const hier = REPAS.filter(([k]) => jourDoc(C.plus(ui.d, -1)).m[k]?.length).map(([k]) => k);
+  return `<section class="band"><div class="in">
+    <div class="row date"><button class="ico" data-a="date:-1" aria-label="Jour précédent">‹</button><b>${lbl}</b><button class="ico" data-a="date:1" aria-label="Jour suivant">›</button>${ui.d !== auj() ? '<button class="sec" data-a="date:0">Aujourd\'hui</button>' : ''}</div>
+    <div class="jour"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="86" fill="none" stroke="var(--band2)" stroke-width="16"/><circle cx="100" cy="100" r="86" fill="none" stroke="var(--acc)" stroke-width="16" stroke-linecap="round" stroke-dasharray="${Math.min(1, kc / T.kcal.t) * tour} ${tour}" transform="rotate(-90 100 100)" ${kc ? '' : 'opacity="0"'}/></svg><div><b>${f(Math.abs(reste), 0)}</b><span>kcal ${reste >= 0 ? 'restantes' : 'en plus'}</span><span class="sm mut">${f(kc, 0)} / ${f(T.kcal.t, 0)}</span></div></div>
+    <div class="macros">${barre('Protéines', v[I.prot], T.prot.t, 'g')}${barre('Glucides', v[I.gluc], T.gluc.t, 'g')}${barre('Lipides', v[I.lip], T.lip.t, 'g')}${barre('Fibres', v[I.fibres], T.fibres.t, 'g')}</div></div></div></section>
+  ${docs.profil ? '' : '<section class="bloc" style="padding-bottom:16px"><div class="carte row sp"><p>Renseigne ton profil pour avoir des cibles à ta mesure. En attendant, l\'appli prend 2 200 kcal et 70 kg.</p><button class="pri" data-a="profil">Remplir mon profil</button></div></section>'}
+  <section class="bloc"><div class="repas">${REPAS.map(([k, n]) => {
+    const l = j.m[k] || [], kcal = C.somme(l.map(x => ({ x: aliment(x.f)?.x, g: x.g })).filter(x => x.x)).kcal;
+    return `<article class="carte"><div class="row sp"><h2>${n}</h2><span class="mut">${f(kcal, 0)} kcal</span></div>
+      <ul>${l.map((x, i) => { const a = aliment(x.f); return `<li><button class="li" data-a="ligne:${k}:${i}"><span>${esc(a?.n || x.n || 'Aliment supprimé')}<small>${f(x.g, 1)} g</small></span><span>${a ? f(Math.max(0, a.x[0]) * x.g / 100, 0) : '–'}</span></button></li>`; }).join('')}</ul>
+      <div class="row" style="margin-top:8px"><button class="pri" data-a="ajout:${k}">Ajouter</button>${!l.length && hier.includes(k) ? `<button class="sec" data-a="copie:${k}">Reprendre celui d'hier</button>` : ''}${l.length > 1 ? `<button class="sec" data-a="modele:${k}">Garder ce repas</button>` : ''}</div></article>`;
+  }).join('')}</div></section>
+  <section class="bloc"><div class="row sp" style="margin-bottom:16px"><h2>Vitamines et minéraux du jour</h2><button class="sec" data-a="sous:bilan">Voir l'analyse</button></div>
+  <div class="nut">${C.SUIVI.filter(k => !['prot', 'fibres', 'ags', 'la', 'na'].includes(k)).map(k => { const n = C.NUT[I[k]], x = v[n.i], t = T[k].t; return `<div><div class="row sp"><b>${n.n}</b><span class="sm mut">${f(x / t * 100, 0)} %</span></div><div class="bar"><i style="width:${Math.min(100, x / t * 100)}%"></i></div><span class="sm mut">${f(x)} / ${f(t)} ${n.u}</span></div>`; }).join('')}</div>
+  <p class="sm mut" style="margin-top:16px">Compléments inclus. Une journée isolée varie beaucoup : fie-toi plutôt au bilan sur 7 jours ou plus.</p></section>`;
+};
+
+/* ---------- Bilan ---------- */
+const joursPleins = per => {
+  const min = C.kcalCible(profil()) * .5, out = []; let notes = 0;
+  for (let i = 0; i < per; i++) { const d = C.plus(auj(), -i), l = lignesDe(docs['j-' + d]); if (!l.length) continue; notes++; if (C.somme(l).kcal >= min) out.push({ date: d, lignes: l }); }
+  return { out, notes };
+};
+const vBilan = () => {
+  const { out, notes } = joursPleins(ui.per), b = C.bilan(out, supps(), profil());
+  const manque = b.filter(x => x.st === 'bas' || x.st === 'juste'), bas = b.filter(x => x.st === 'bas');
+  const ordre = { bas: 0, juste: 1, haut: 2, flou: 3, ok: 4 };
+  const vu = b.filter(x => ui.filtre === 'tous' || (ui.filtre === 'vegan' ? x.veg : x.f === ui.filtre)).sort((x, y) => ordre[x.st] - ordre[y.st] || x.pct - y.pct);
+  const chips = `<div class="chips">${[7, 14, 30].map(p => `<button data-a="per:${p}" aria-pressed="${ui.per === p}">${p} jours</button>`).join('')}</div>`;
+  if (!out.length) return `<section class="bloc"><h1>Tes apports en vitamines et minéraux</h1><p style="margin:12px 0 20px;max-width:60ch">${notes ? 'Tes journées notées sont encore trop incomplètes : il en faut au moins une qui atteigne la moitié de ta cible de calories.' : 'Note au moins une journée complète dans le journal. Le bilan devient vraiment parlant après 5 à 7 jours.'}</p><div class="row"><button class="pri" data-a="sous:journal">Aller au journal</button>${chips}</div></section>`;
+  const titre = !manque.length ? 'Aucun manque net sur la période' : bas.length ? `${bas.length} apport${bas.length > 1 ? 's' : ''} insuffisant${bas.length > 1 ? 's' : ''} sur ${b.length} suivis` : `${manque.length} apport${manque.length > 1 ? 's' : ''} un peu juste${manque.length > 1 ? 's' : ''}`;
+  return `<section class="bloc"><h1>${titre}</h1>
+  <p style="margin:12px 0 18px;max-width:65ch">${bas.length ? `En moyenne, il te manque surtout : <b>${bas.slice(0, 5).map(x => x.n[0].toLowerCase() + x.n.slice(1)).join(', ')}</b>. ` : ''}Moyenne sur ${out.length} journée${out.length > 1 ? 's' : ''} complète${out.length > 1 ? 's' : ''}${notes > out.length ? ` (${notes - out.length} trop peu remplie${notes - out.length > 1 ? 's' : ''}, ignorée${notes - out.length > 1 ? 's' : ''})` : ''}.${out.length < 5 ? ' C\'est encore peu : attends 5 jours avant d\'en tirer des conclusions.' : ''}</p>
+  <div class="row sp">${chips}<div class="chips">${[['tous', 'Tout'], ['vegan', 'Clés en vegan'], ['v', 'Vitamines'], ['o', 'Minéraux']].map(([k, n]) => `<button data-a="filtre:${k}" aria-pressed="${ui.filtre === k}">${n}</button>`).join('')}</div></div>
+  <p class="sm mut" style="margin:16px 0 6px">Le trait vertical marque 100 % de la cible. Touche une ligne pour voir quoi faire.</p>
+  ${vu.map(x => ligneBilan(x, out)).join('')}</section>`;
+};
+const ligneBilan = (x, jours) => `<details class="n ${x.st}" id="n-${x.k}"><summary><span><b>${x.n}</b><span class="sm mut">${f(x.lo)} ${x.max ? 'sur max' : '/'} ${f(x.t ?? x.max)} ${x.u}</span></span><span class="jauge" title="${f(x.pct * 100, 0)} %"><i style="width:${Math.min(100, x.pct * 66.6)}%"></i></span><span class="st">${ETATS[x.st]}</span></summary><div class="corps">
+  <p>${CONSEIL[x.k] || ''}</p>
+  ${x.st === 'flou' ? `<p class="mut">${x.miss > .05 ? `La valeur manque dans la table pour des aliments qui font ${f(x.miss * 100, 0)} % de tes calories. ` : ''}${x.hi > x.lo * 1.1 ? `Certains aliments sont sous le seuil de mesure : ton apport réel est entre ${f(x.lo)} et ${f(x.hi)} ${x.u}. ` : ''}Impossible de conclure à un manque.</p>` : ''}
+  ${x.st === 'haut' && x.ul ? `<p>La limite de sécurité est de ${f(x.ul)} ${x.u} par jour. Vérifie tes compléments.</p>` : ''}
+  ${x.sup ? `<p class="mut">Dont ${f(x.sup)} ${x.u} venant de tes compléments${x.k === 'b12' ? ' (équivalent réellement absorbable)' : ''}.</p>` : ''}
+  ${(s => s.length ? `<p><b>Tes principales sources :</b> ${s.map(([n, q]) => `${esc(n)} (${f(q)} ${x.u}/j)`).join(', ')}.</p>` : '')(sources(x.i, jours))}
+  ${!x.max && !['b12', 'd', 'i', 'epa'].includes(x.k) && x.st !== 'haut' ? `<div><b>Pour en ajouter</b><ul class="liste">${idees(x.k).map(o => `<li class="li"><span>${esc(o.a.n)}<small>${o.p ? o.p + ', ' : ''}${o.g} g</small></span><span>+${f(o.q)} ${x.u}</span></li>`).join('')}</ul></div>` : ''}
+  ${['b12', 'd', 'i', 'epa'].includes(x.k) && x.st !== 'ok' ? '<div><button class="sec" data-a="sous:supp">Noter un complément</button></div>' : ''}</div></details>`;
+const sources = (i, jours) => {
+  const m = {}; jours.forEach(j => j.lignes.forEach(({ l, x, g }) => { if (x[i] > 0) m[l.f] = (m[l.f] || 0) + x[i] * g / 100 / jours.length; }));
+  return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, q]) => [aliment(id).n, q]);
+};
+
+/* ---------- Compléments et produits ---------- */
+const PRESETS = [['B12 quotidienne', { b12: 25 }, 7], ['B12 hebdomadaire', { b12: 2000 }, 1], ['Vitamine D', { d: 25 }, 7], ['Iode', { i: 150 }, 7], ['Oméga-3 de microalgues', { epa: 250 }, 7]];
+const doses = v => Object.entries(v || {}).map(([k, q]) => `${C.NUT[C.IX[k]].n} ${f(q)} ${C.NUT[C.IX[k]].u}`).join(', ');
+const vSupp = () => {
+  const l = supps().filter(s => !s.fin);
+  return `<section class="bloc"><h1>Compléments</h1><p style="margin:12px 0 18px;max-width:65ch">Note-les une fois : ils comptent ensuite chaque jour dans le bilan, sans rien ressaisir.</p>
+  ${l.length ? `<ul class="liste">${l.map(s => `<li><button class="li" data-a="supp:${s.id}"><span>${esc(s.n)}<small>${doses(s.v)}</small></span><span>${+s.sem === 7 ? 'tous les jours' : s.sem + ' fois/semaine'}</span></button></li>`).join('')}</ul>` : '<p class="mut">Aucun complément noté.</p>'}
+  <h2 style="margin:28px 0 12px">Ajouter</h2><div class="chips"><button data-a="supp:" >Compléments à saisir</button>${PRESETS.map((p, i) => `<button data-a="preset:${i}">${p[0]}</button>`).join('')}</div>
+  <p class="sm mut" style="margin-top:16px;max-width:65ch">Les raccourcis sont des dosages courants, pas une prescription : recopie ceux de ton étiquette. Pour la B12, une forte dose est peu absorbée ; l'appli la convertit en équivalent alimentaire.</p></section>`;
+};
+const dlgSupp = s => {
+  s = s || { n: '', v: {}, sem: 7 };
+  const lignes = [...Object.entries(s.v), ['', '']].concat(Object.keys(s.v).length ? [] : [['', '']]);
+  ouvrir(`<form data-f="supp:${s.id || ''}"><h2 id="dlg-t">${s.id ? 'Modifier le complément' : 'Nouveau complément'}</h2><label>Nom<input id="su-n" value="${esc(s.n)}" required></label>
+  <div class="g2"><label>Prises par semaine<input id="su-s" inputmode="numeric" value="${s.sem}" required></label><label>Pris à cette dose depuis le<input id="su-d" type="date" max="${auj()}" value="${s.d || auj()}" required></label></div>
+  <div id="su-l" style="display:grid;gap:10px">${lignes.map(([k, q]) => ligneSupp(k, q)).join('')}</div><button type="button" class="sec" data-a="supplus">Ajouter un nutriment</button>
+  ${pied(s.id && `suppr:${s.id}`, 'Enregistrer', 'Arrêter')}</form>`);
+};
+const ligneSupp = (k = '', q = '') => `<div class="g2 su"><label>Nutriment<select><option value="">Choisir</option>${C.NUT.filter(n => n.f === 'v' || n.f === 'o' || ['epa', 'ala', 'prot'].includes(n.k)).map(n => `<option value="${n.k}" ${n.k === k ? 'selected' : ''}>${n.n} (${n.u})</option>`).join('')}</select></label><label>Quantité par prise<input inputmode="decimal" value="${esc(q)}"></label></div>`;
+
+const vProduits = () => {
+  const l = tous('p').filter(p => !p.off).sort((a, b) => a.n.localeCompare(b.n, 'fr')), r = tous('r');
+  return `<section class="bloc"><div class="row sp"><h1>Mes produits</h1><span class="row">${NATIF ? '<button class="sec" data-a="scan">Scanner</button>' : ''}<button class="pri" data-a="produit:">Nouveau produit</button></span></div>
+  <p style="margin:12px 0 18px;max-width:65ch">Pour un produit de marque (Intermarché ou autre), recopie l'étiquette et choisis un aliment proche : il complète les vitamines et minéraux que l'emballage n'indique pas.</p>
+  ${l.length ? `<ul class="liste">${l.map(p => `<li><button class="li" data-a="produit:${p.id}"><span>${esc(p.n)}<small>${p.base ? 'Micronutriments estimés d\'après : ' + esc(aliment(p.base)?.n) : 'Étiquette seule'}</small></span><span>${f(p.x[0], 0)} kcal</span></button></li>`).join('')}</ul>` : '<p class="mut">Aucun produit pour l\'instant.</p>'}
+  <h2 style="margin:32px 0 8px">Repas gardés</h2>${r.length ? `<ul class="liste">${r.map(x => `<li class="row sp"><span>${esc(x.n)} <span class="mut sm">${x.l.length} aliments</span></span><button class="dang" data-a="supprrepas:${x.id}">Supprimer</button></li>`).join('')}</ul>` : '<p class="mut">Dans le journal, « Garder ce repas » permet de le réutiliser en un geste.</p>'}</section>`;
+};
+const ETIQ = [['kcal', 1], ['lip', 1], ['ags'], ['gluc', 1], ['sucres'], ['fibres'], ['prot', 1], ['sel']], PLUSN = ['ca', 'fe', 'b12', 'd', 'i', 'zn', 'b2', 'ala', 'c', 'mg', 'b9', 'b6', 'b1', 'b3', 'e', 'a', 'se', 'k'];
+let baseProd = null, eanProd = null, photoOk = null;
+const champ = (k, v, req) => { const n = C.NUT[C.IX[k]]; return `<label>${n.n} (${n.u})<input id="pr-${k}" inputmode="decimal" value="${v == null ? '' : String(v).replace('.', ',')}" ${req ? 'required' : ''}></label>`; };
+const dlgProduit = p => {
+  p = p || { n: '', o: {} }; baseProd = p.base || null; eanProd = p.ean || null;
+  ouvrir(`<form data-f="produit:${p.id || ''}"><h2 id="dlg-t">${p.id ? 'Modifier le produit' : 'Nouveau produit'}</h2>
+  <label id="pr-photo" ${photoOk ? '' : 'hidden'}>Lire l'étiquette sur une photo (Claude remplit, tu vérifies)<input type="file" accept="image/*" id="pr-img"></label><p id="pr-etat" class="sm mut" role="status"></p>
+  ${p.ean && !p.id ? `<p class="sm mut">${p.animal ? '<b>Attention : ce produit contient un ingrédient d\'origine animale.</b> ' : ''}${p.n ? 'Valeurs venant d\'Open Food Facts, une base remplie par des bénévoles : compare-les à l\'emballage.' : 'Code ' + esc(p.ean) + ' : recopie l\'étiquette.'}</p>` : ''}
+  <label>Nom du produit<input id="pr-n" value="${esc(p.n)}" required></label>
+  <h3>Pour 100 g ou 100 ml</h3><div class="champs">${ETIQ.map(([k, r]) => champ(k, p.o[k], r)).join('')}</div>
+  <details ${PLUSN.some(k => p.o[k] != null) ? 'open' : ''}><summary>Vitamines et minéraux indiqués sur l'emballage</summary><div class="champs" style="margin-top:12px">${PLUSN.map(k => champ(k, p.o[k])).join('')}</div></details>
+  <div class="champs"><label>Poids d'une portion (g)<input id="pr-por" inputmode="decimal" value="${p.por || ''}"></label></div>
+  <label>Aliment proche, pour estimer le reste<input id="pr-b" placeholder="Ex. : tofu nature, boisson au soja" autocomplete="off"></label><p id="pr-bv" class="sm"></p><ul class="liste" id="pr-br"></ul>
+  ${pied(p.id && `supprprod:${p.id}`)}</form>`);
+  montrerBase();
+};
+const montrerBase = () => { const e = $('#pr-bv'); if (e) e.innerHTML = baseProd ? `Choisi : <b>${esc(aliment(baseProd)?.n)}</b> <button type="button" class="dang" data-a="base:">Retirer</button>` : '<span class="mut">Sans aliment proche, les vitamines absentes de l\'étiquette resteront « incertaines ».</span>'; };
+const lirePhoto = async file => {
+  const e = $('#pr-etat'); e.textContent = 'Lecture de l\'étiquette…';
+  try {
+    const s = await claude.use('sample'), bmp = await createImageBitmap(file), k = Math.min(1, 1500 / Math.max(bmp.width, bmp.height)), cv = document.createElement('canvas');
+    cv.width = bmp.width * k; cv.height = bmp.height * k; cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+    const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', .85)), cles = [...ETIQ.map(x => x[0]), ...PLUSN];
+    const r = await s.json(`Lis le tableau nutritionnel de cette étiquette. Réponds uniquement en JSON : {"nom": string|null, "portion_g": number|null, "v": {clé: nombre}}. Valeurs POUR 100 g ou 100 ml seulement. Omets toute valeur absente ou illisible, n'estime rien. Clés et unités : ${cles.map(c => c + ' = ' + C.NUT[C.IX[c]].n + ' en ' + C.NUT[C.IX[c]].u).join(' ; ')}.`, { images: [blob] });
+    if (!$('#pr-n')) return;
+    let n = 0; for (const c of cles) { const v = num(r?.v?.[c]); if (v != null && v >= 0) { $('#pr-' + c).value = String(v).replace('.', ','); n++; } }
+    if (r?.nom && !$('#pr-n').value) $('#pr-n').value = String(r.nom).slice(0, 80);
+    if (num(r?.portion_g)) $('#pr-por').value = num(r.portion_g);
+    e.textContent = n ? `${n} valeurs lues. Compare-les à l'emballage avant d'enregistrer.` : 'Aucune valeur lisible. Essaie une photo plus nette, ou saisis à la main.';
+  } catch { if ($('#pr-etat')) $('#pr-etat').textContent = 'La lecture n\'a pas marché. Saisis les valeurs à la main.'; }
+};
+
+/* ---------- Produits de magasin (Open Food Facts) ---------- */
+const OFF = 'https://world.openfoodfacts.org/', OFFCH = 'code,product_name,product_name_fr,brands,quantity,serving_quantity,categories_properties,ingredients_analysis_tags,nutriments';
+const OFFN = { ags: 'saturated-fat', lip: 'fat', gluc: 'carbohydrates', sucres: 'sugars', fibres: 'fiber', prot: 'proteins', sel: 'salt', ca: 'calcium', fe: 'iron', b12: 'vitamin-b12', d: 'vitamin-d', i: 'iodine', zn: 'zinc', b2: 'vitamin-b2', ala: 'alpha-linolenic-acid', c: 'vitamin-c', mg: 'magnesium', b9: 'vitamin-b9', b6: 'vitamin-b6', b1: 'vitamin-b1', b3: 'vitamin-pp', e: 'vitamin-e', a: 'vitamin-a', se: 'selenium', k: 'potassium' };
+const MULT = { g: 1, mg: 1e3, 'µg': 1e6 }, ONT = new Map(); // code-barres -> produit déjà reçu
+const duMagasin = q => {
+  const v = q.nutriments || {}, o = {}, kc = num(v['energy-kcal_100g']) ?? (num(v['energy-kj_100g'] ?? v.energy_100g) != null ? num(v['energy-kj_100g'] ?? v.energy_100g) / 4.184 : null);
+  if (kc != null && kc >= 0 && kc <= 950) o.kcal = +kc.toFixed(0);
+  for (const [k, n] of Object.entries(OFFN)) { const x = num(v[n + '_100g']); if (x != null && x >= 0 && x <= 100) o[k] = +(x * MULT[C.NUT[C.IX[k]].u]).toPrecision(4); }
+  const marque = String(q.brands || '').split(',')[0].replace(/^xx:/, '').replace(/-/g, ' ').trim(), nom = String(q.product_name_fr || q.product_name || '').trim(), c = q.categories_properties?.['ciqual_food_code:en'], an = q.ingredients_analysis_tags || [];
+  return { ean: q.code, n: (nom + (marque && !norm(nom).includes(norm(marque)) ? ' ' + marque : '')).slice(0, 80), o, base: parCode.has(c) ? c : null, por: num(q.serving_quantity), animal: an.includes('en:non-vegan') };
+};
+const lireNet = async url => { const r = await fetch(url, { signal: AbortSignal.timeout(20000) }); if (r.status === 404) return {}; if (!r.ok) throw Error(r.status); return r.json(); };
+const parEan = async ean => {
+  const deja = tous('p').find(p => p.ean === ean && !p.off);
+  if (deja) return ui.n === 'journal' && repasCible ? dlgQte(deja.id, repasCible) : dlgProduit(deja);
+  if (ONT.has(ean)) return dlgProduit(ONT.get(ean));
+  ouvrir(`<div><h2 id="dlg-t">Recherche du produit</h2><p role="status">Code ${esc(ean)}…</p><button class="sec" data-a="fermer">Annuler</button></div>`);
+  const jeton = dlg.firstChild; let p = null, err = false;
+  try { const q = (await lireNet(OFF + 'api/v2/product/' + ean + '.json?fields=' + OFFCH)).product; if (q) p = duMagasin({ ...q, code: ean }); } catch { err = true; }
+  if (dlg.firstChild !== jeton) return; // fermé entre-temps
+  if (p?.n || p && Object.keys(p.o).length) { ONT.set(ean, p); return dlgProduit(p); }
+  ouvrir(`<div><h2 id="dlg-t">${err ? 'Pas de réponse' : 'Produit inconnu'}</h2><p>${err ? 'Open Food Facts ne répond pas. Vérifie ta connexion, puis réessaie.' : 'Ce produit n\'est pas dans Open Food Facts. Recopie son étiquette une fois : le prochain scan le retrouvera.'}</p><div class="row">${err ? `<button class="pri" data-a="ean:${ean}">Réessayer</button>` : ''}<button class="${err ? 'sec' : 'pri'}" data-a="neufean:${ean}">Saisir l'étiquette</button><button class="sec" data-a="fermer">Annuler</button></div></div>`);
+};
+const magasin = async () => {
+  const z = $('#mag'), q = $('#rech').value.trim(); z.innerHTML = '<p class="mut" role="status">Recherche dans Open Food Facts…</p>';
+  try {
+    const r = await lireNet('https://search.openfoodfacts.org/search?page_size=30&langs=fr&fields=' + OFFCH + '&q=' + encodeURIComponent(q.replace(/[^\p{L}\p{N}' -]/gu, ' ') + ' countries:"en:france"'));
+    if (!z.isConnected) return;
+    const l = (r.hits || []).filter(x => /^\d{8,14}$/.test(x.code)).map(duMagasin).filter(x => x.n && !(ui.vegan && x.animal));
+    z.innerHTML = l.length ? `<h3>En magasin</h3><ul class="liste">${l.map(x => `<li><button type="button" class="li" data-a="ean:${x.ean}"><span>${esc(x.n)}<small>Open Food Facts${x.animal ? ' · origine animale' : ''}</small></span><span>${x.o.kcal != null ? f(x.o.kcal, 0) + ' kcal' : 'Voir'}</span></button></li>`).join('')}</ul>` : '<p class="mut">Aucun produit de magasin à ce nom. Essaie sans la marque. Le scan du code-barres est plus fiable.</p>';
+  } catch { if (z.isConnected) z.innerHTML = '<p class="mut">Open Food Facts ne répond pas. Le scan du code-barres peut quand même marcher.</p><button class="sec" data-a="magasin">Réessayer</button>'; }
+};
+/* Scan : l'image reste dans le téléphone, seul le numéro lu est envoyé. */
+let flux = null;
+const finScan = () => { flux?.getTracks().forEach(t => t.stop()); flux = null; };
+const scanner = async () => {
+  ouvrir(`<form data-f="scan"><h2 id="dlg-t">Scanner un code-barres</h2><div class="viseur"><video id="sc-v" playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video><i></i></div><p id="sc-e" class="sm mut" role="status">Ouverture de l'appareil photo…</p>
+  <label>Ou tape les chiffres sous le code<input id="sc-n" inputmode="numeric" autocomplete="off" maxlength="14"></label><div class="row"><button class="pri">Chercher</button><button type="button" class="sec" data-a="fermer">Annuler</button></div></form>`);
+  const v = $('#sc-v'), dit = t => { const e = $('#sc-e'); if (e) e.textContent = t; };
+  let s; try { s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } }); }
+  catch (e) { return dit(e?.name === 'NotAllowedError' ? 'L\'appli n\'a pas accès à l\'appareil photo. Autorise-la dans les réglages du téléphone, ou tape les chiffres.' : 'L\'appareil photo ne s\'ouvre pas. Tape les chiffres du code.'); }
+  if (!v.isConnected) return s.getTracks().forEach(t => t.stop());
+  finScan(); flux = s; v.srcObject = s; await v.play().catch(() => { });
+  try { await s.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch { }
+  dit('Place le code dans le cadre, à 10-15 cm, sans bouger.');
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true }); let avant = null;
+  const tour = () => {
+    if (!v.isConnected || flux !== s) { s.getTracks().forEach(t => t.stop()); return; }
+    if (v.videoWidth && !document.hidden) {
+      const k = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight)); cv.width = v.videoWidth * k; cv.height = v.videoHeight * k; cx.drawImage(v, 0, 0, cv.width, cv.height);
+      const c = window.Scan.image(cx.getImageData(0, 0, cv.width, cv.height));
+      if (c && c === avant) { finScan(); navigator.vibrate?.(60); return parEan(c); } // même code lu deux fois
+      if (c) avant = c;
+    }
+    setTimeout(tour, 90);
+  };
+  tour();
+};
+
+/* ---------- Dialogues nutrition ---------- */
+const dlg = $('#dlg');
+const ouvrir = h => { finScan(); dlg.innerHTML = h; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; };
+const apresFermeture = () => { if (dlg.open || !dlg.innerHTML) return; finScan(); dlg.innerHTML = ''; sale = false; rendre(); };
+const fermer = () => { if (dlg.open) dlg.close(); apresFermeture(); };
+dlg.addEventListener('close', apresFermeture); // touche Échap
+dlg.addEventListener('click', e => { if (e.target === dlg) fermer(); });
+const pied = (sup, ok = 'Enregistrer', mot = 'Supprimer') => `<div class="row"><button class="pri">${ok}</button><button type="button" class="sec" data-a="fermer">Annuler</button>${sup ? `<button type="button" class="dang" style="margin-left:auto" data-a="${sup}">${mot}</button>` : ''}</div>`;
+
+const ALIAS = [[/\blaits? (de |d')?(soja|amande|avoine|riz|chataigne)/, 'boisson $2'], [/\b(yaourt|yogourt)s?( vegetal| vegan)?( au| de)? soja/, 'dessert soja fermente'], [/\b(yaourt|yogourt)s? (vegetal|vegan|coco)/, 'dessert vegetal fermente'], [/\bpst\b|soja texture/, 'proteine soja'], [/\bpatates?\b(?! douce)/, 'pomme de terre'], [/\b(steak|burger) (vegetal|vegan|soja)/, 'soja galette'], [/\bfromage (vegetal|vegan)/, 'vegetale type fromage'], [/\bcreme (de )?soja/, 'preparation soja creme'], [/\bpuree de cacahuetes?/, 'beurre cacahuete'], [/\blevure (maltee|nutritionnelle)/, 'levure alimentaire'],
+  [/\b(chou )?kale\b/, 'chou frise'], [/\b(graines?|pepins?) (de )?(courges?|potiron|citrouille)/, 'cucurbitacees graine'], [/\bporridge\b/, 'flocon avoine'], [/\bgranola\b/, 'muesli croustillant'], [/\bwraps?\b/, 'tortilla souple'], [/\bcoca( cola)?\b/, 'cola'], [/^(spaghettis?|pennes?|coquillettes?|macaronis?|fusillis?|tagliatelles?|farfalles?|linguines?)\b/, 'pates seches'], [/\bproteines? (en poudre|vegan|vegetales?)\b/, 'proteine poudre'], [/\bfeves? de soja\b/, 'edamame'], [/^pates( alimentaires)?$/, 'pates seches']];
+const VIDES = new Set('de d du des la le les l un une a au aux en et avec'.split(' ')), FIXES = new Set('noix mais ananas radis pois anis cassis riz houmous couscous'.split(' '));
+const racine = m => FIXES.has(m) ? m : m.length > 3 ? m.replace(/[sx]$/, '') : m;
+const mots = s => s.split(/[^a-z0-9%]+/).filter(m => m && !VIDES.has(m)).map(racine);
+let masques = 0; // résultats d'origine animale cachés par « Vegan seulement »
+const chercher = (q, max = 40, persos = true) => {
+  const brut = norm(q).trim(), phr = ALIAS.reduce((a, [r, x]) => a.replace(r, x), brut), m = mots(phr), mb = mots(brut); if (!m.length) return [];
+  const l = [...(persos ? tous('p').filter(p => !p.off).map(p => ({ ...p, v: 1, perso: true, q: norm(p.n) })) : []), ...base];
+  for (const a of l) a.w ||= mots(a.q);
+  const debut = (a, m) => m.every(x => a.w.some(w => w.startsWith(x))), dedans = (a, m) => m.every(x => a.q.includes(x));
+  let r = l.filter(a => debut(a, m) || debut(a, mb)); if (!r.length) r = l.filter(a => dedans(a, m));
+  const tout = r.length; if (ui.vegan) r = r.filter(a => a.v); masques = tout - r.length;
+  // D'abord les mots entiers, en tête du nom, puis l'aliment simple tel qu'on le mange
+  const note = a => (a.perso ? -100 : 0) - m.filter(x => a.w.includes(x)).length / m.length * 40 - (a.w[0] === m[0] ? 40 : 0) - (a.w.slice(0, m.length).join() === m.join() ? 15 : 0)
+    - (/\bcuit/.test(a.q) ? 6 : /\b(crue?s?|frais|fraiche)\b/.test(a.q) ? (a.ray === 'Céréales' ? 4 : 7) : 0) + (/appertise|surgele|preleve|sirop|poudre|preparee?|rechauffer/.test(a.q) && !m.some(x => /surgel|sirop|poudre/.test(x)) ? 8 : 0) + a.q.length / 4;
+  return r.map(a => ({ a, s: note(a) })).sort((x, y) => x.s - y.s).slice(0, max).map(x => x.a);
+};
+const recents = () => { const n = {}; for (let i = 0; i < 45; i++) lignesDe(docs['j-' + C.plus(auj(), -i)]).forEach(({ l }) => n[l.f] = (n[l.f] || 0) + 1); return Object.entries(n).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([id]) => aliment(id)).filter(a => a && !a.off); };
+const liAlim = (a, act) => `<li><button type="button" class="li" data-a="${act}:${a.id}"><span>${esc(a.n)}<small>${a.perso ? 'Mon produit' : a.ray}${a.v === 2 ? ' · recette à vérifier (vegan ?)' : a.v === 0 ? ' · origine animale' : ''}</small></span><span>${f(a.x[0], 0)} kcal</span></button></li>`;
+let repasCible = null;
+const dlgAjout = k => {
+  repasCible = k;
+  ouvrir(`<div><div class="row sp"><h2 id="dlg-t">${REPAS.find(r => r[0] === k)[1]}</h2><button class="sec" data-a="fermer">Terminé</button></div>
+  <input id="rech" type="search" placeholder="Chercher un aliment" aria-label="Chercher un aliment" autocomplete="off">
+  <div class="chips"><button data-a="vegan" aria-pressed="${ui.vegan}">Vegan seulement</button>${NATIF ? '<button data-a="scan">Scanner un code-barres</button>' : ''}<button data-a="produit:">Créer un produit</button></div><div id="res"></div></div>`);
+  resultats(); $('#rech').focus();
+};
+const resultats = () => {
+  const q = $('#rech').value, r = q.trim() ? chercher(q) : null, rp = tous('r');
+  $('#res').innerHTML = r ? (r.length ? `<ul class="liste">${r.map(a => liAlim(a, 'choix')).join('')}</ul>` : `<p class="vide">${masques ? `Rien de vegan à ce nom, mais ${masques} résultat${masques > 1 ? 's' : ''} d'origine animale. Touche « Vegan seulement » pour les voir.` : 'Rien trouvé dans la table. Essaie un mot plus simple (« lentille », « tofu »), ou crée le produit.'}</p>`) + (NATIF && q.trim().length > 2 ? '<div id="mag" style="margin-top:14px"><button class="sec" data-a="magasin">Chercher dans les produits de magasin</button></div>' : '')
+    : `${rp.length ? `<h3>Repas gardés</h3><ul class="liste">${rp.map(x => `<li><button class="li" data-a="mettre:${x.id}"><span>${esc(x.n)}<small>${x.l.length} aliments</small></span><span>Ajouter</span></button></li>`).join('')}</ul>` : ''}${(l => l.length ? `<h3 style="margin-top:14px">Habituels</h3><ul class="liste">${l.map(a => liAlim(a, 'choix')).join('')}</ul>` : '<p class="vide">Tape un nom : tofu, lentille corail, flocon d\'avoine…</p>')(recents())}`;
+};
+const dlgQte = (id, k, i) => {
+  const a = aliment(id), l = i != null ? jourDoc(ui.d).m[k][i] : null, por = a ? portions(a) : [];
+  if (!a) { ouvrir(`<div><h2 id="dlg-t">Aliment supprimé</h2><div class="row"><button class="dang" data-a="oter:${k}:${i}">Retirer du repas</button><button class="sec" data-a="fermer">Annuler</button></div></div>`); return; }
+  ouvrir(`<form data-f="qte:${id}:${k}:${i ?? ''}"><h2 id="dlg-t">${esc(a.n)}</h2><label>Quantité en grammes (ou ml)<input id="qte" inputmode="decimal" value="${String(l?.g ?? por[0][1]).replace('.', ',')}" required></label>
+  <div class="chips">${[...por, ['100 g', 100]].map(([n, g]) => `<button type="button" data-a="gr:${g}">${n}${n === '100 g' ? '' : ` · ${f(g, 1)} g`}</button>`).join('')}</div><div id="apercu"></div>
+  <div class="row"><button class="pri">${l ? 'Enregistrer' : 'Ajouter'}</button><button type="button" class="sec" data-a="${l ? 'fermer' : 'ajout:' + k}">${l ? 'Annuler' : 'Retour'}</button>${l ? `<button type="button" class="dang" style="margin-left:auto" data-a="oter:${k}:${i}">Retirer</button>` : ''}</div></form>`);
+  apercu(); $('#qte').select();
+};
+const apercu = () => {
+  const [, id] = dlg.querySelector('form').dataset.f.split(':'), a = aliment(id), g = num($('#qte').value) || 0, T = C.cibles(profil());
+  const v = k => Math.max(0, a.x[C.IX[k]] || 0) * g / 100;
+  const forts = C.SUIVI.filter(k => T[k].t && !['prot', 'fibres', 'la'].includes(k)).map(k => [k, v(k) / T[k].t]).filter(x => x[1] >= .1).sort((x, y) => y[1] - x[1]).slice(0, 6);
+  $('#apercu').innerHTML = `<div class="kpi"><div><b>${f(v('kcal'), 0)}</b>kcal</div><div><b>${f(v('prot'), 1)}</b>g protéines</div><div><b>${f(v('gluc'), 1)}</b>g glucides</div><div><b>${f(v('lip'), 1)}</b>g lipides</div></div>${forts.length ? `<p class="sm" style="margin-top:10px">Part de tes besoins du jour : ${forts.map(([k, p]) => `${C.NUT[C.IX[k]].n} ${f(p * 100, 0)} %`).join(', ')}.</p>` : ''}`;
+};
+const majJour = fn => { const j = clone(jourDoc(ui.d)); fn(j.m); return put('j-' + ui.d, j); };
+const dlgProfil = () => {
+  const p = profil(), sel = (id, l, v) => `<select id="${id}">${l.map(([k, n]) => `<option value="${k}" ${String(v) === String(k) ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+  ouvrir(`<form data-f="profil"><h2 id="dlg-t">Profil et cibles</h2><p class="sm mut">Le sexe et les règles changent les besoins en fer, zinc et calories.</p>
+  <label>Sexe (pour les références)${sel('pf-sexe', [['', 'Choisir'], ['h', 'Homme'], ['f', 'Femme, avec règles'], ['m', 'Femme, sans règles']], p.sexe)}</label>
+  <div class="champs"><label>Âge<input id="pf-age" inputmode="numeric" value="${p.age || ''}"></label><label>Taille (cm)<input id="pf-taille" inputmode="decimal" value="${p.taille || ''}"></label><label>Poids (kg)<input id="pf-poids" inputmode="decimal" value="${p.poids || ''}"></label></div>
+  <label>Activité${sel('pf-act', [[1.4, 'Sédentaire, peu de sport'], [1.55, '3 à 4 séances par semaine'], [1.7, '5 à 6 séances par semaine'], [1.9, 'Travail physique et sport quotidien']], p.act || 1.55)}</label>
+  <label>Objectif${sel('pf-obj', [[-15, 'Perdre du gras'], [0, 'Maintenir'], [10, 'Prendre du muscle']], p.obj ?? 0)}</label>
+  <div class="champs"><label>Protéines (g par kg)<input id="pf-prot" inputmode="decimal" value="${p.prot || 1.6}"></label><label>Calories imposées<input id="pf-kcal" inputmode="numeric" placeholder="calcul auto" value="${p.kcal || ''}"></label></div>
+  <label>Céréales complètes et légumineuses (règle la cible de zinc)${sel('pf-phy', [[600, 'Peu'], [900, 'Chaque jour'], [1200, 'À presque chaque repas']], p.phy || 900)}</label>${pied()}${NATIF ? '<h3>Sauvegarde</h3><p class="sm mut">Tes données sont dans ce téléphone. Exporte-les de temps en temps, et avant de changer d\'appareil.</p><div class="row"><button type="button" class="sec" data-a="exporter">Exporter mes données</button><button type="button" class="sec" data-a="importer">Importer un fichier</button></div><h3>Mises à jour</h3><p class="sm mut">Version ' + esc(NATIF.version()) + '. L\'appli récupère seule les modifications publiées dans ce dépôt GitHub.</p><label>Dépôt (compte/depot)<input id="maj-r" autocapitalize="off" autocomplete="off" spellcheck="false" value="' + esc(NATIF.lireDepot()) + '"></label><button type="button" class="sec" data-a="majver">Enregistrer et vérifier</button>' : ''}</form>`);
+};
+
+/* ---------- Séances ---------- */
+const exos = () => { const m = new Map(C.EXOS.map(e => [e.id, e])); tous('e').forEach(e => m.set(e.id, e)); return m; };
+let cacheExos = null;
+const exo = id => (cacheExos ||= exos()).get(id);
+const seances = () => tous('s').sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : (b.t0 || 0) - (a.t0 || 0));
+const nbSets = s => s.x.reduce((a, l) => a + C.faites(l.sets).length, 0);
+const tonnage = s => s.x.reduce((a, l) => { const e = exo(l.e); return a + (!e || e.type === 's' ? 0 : C.faites(l.sets).reduce((b, q) => b + C.charge(q, e.type, s.pc) * +q.r, 0)); }, 0);
+const vSeances = () => {
+  const l = seances(), on = l.find(s => s.on), t = tous('t').sort((a, b) => a.n.localeCompare(b.n, 'fr')), fin = l.filter(s => !s.on);
+  return `<section class="band"><div class="in" style="padding-top:20px"><h1>${on ? 'Séance en cours' : 'Prêt pour ta séance ?'}</h1><div class="row" style="margin-top:16px">${on ? `<button class="pri" style="background:var(--acc);color:#1d0d02" data-a="reprendre:${on.id}">Reprendre « ${esc(on.n)} »</button>` : ''}<button class="${on ? 'sec' : 'pri'}" ${on ? '' : 'style="background:var(--acc);color:#1d0d02"'} data-a="libre">Séance libre</button>${t.map(p => `<button class="sec" data-a="lancer:${p.id}">${esc(p.n)}</button>`).join('')}</div></div></section>
+  <section class="bloc"><div class="row sp"><h2>Mes programmes</h2><button class="sec" data-a="prog:">Nouveau programme</button></div>
+  ${t.length ? `<div class="g2" style="margin-top:14px">${t.map(p => `<article class="carte"><div class="row sp"><h3>${esc(p.n)}</h3><button class="sec" data-a="prog:${p.id}">Modifier</button></div><p class="mut sm" style="margin-top:6px">${p.x.map(x => `${esc(exo(x.e)?.n || '?')} ${x.s} × ${esc(x.r || '–')}`).join(' · ')}</p></article>`).join('')}</div>` : '<p class="mut" style="margin-top:8px">Un programme, c\'est ta séance type (Push, Jambes…) avec ses exercices et leur nombre de séries. Tu la lances ensuite en un geste.</p>'}</section>
+  <section class="bloc"><h2>Historique</h2>${fin.length ? `<ul class="liste">${fin.slice(0, 60).map(s => `<li><button class="li" data-a="reprendre:${s.id}"><span>${esc(s.n)}<small>${dateFr(s.d)} · ${s.x.map(x => esc(exo(x.e)?.n || '?')).slice(0, 4).join(', ')}${s.x.length > 4 ? '…' : ''}</small></span><span>${nbSets(s)} série${nbSets(s) > 1 ? 's' : ''}<small>${f(tonnage(s), 0)} kg</small></span></button></li>`).join('')}</ul>` : '<p class="mut" style="margin-top:8px">Tes séances terminées apparaîtront ici.</p>'}</section>`;
+};
+const precedente = (eid, s) => seances().find(o => !o.on && o.id !== s.id && o.d <= s.d && o.x.some(l => l.e === eid && C.faites(l.sets).length));
+const setsPrec = (eid, s) => { const p = precedente(eid, s); return p ? p.x.filter(l => l.e === eid).flatMap(l => C.faites(l.sets)) : []; };
+const txtSet = (q, type) => type === 's' ? f(+q.r, 0) + ' s' : type === 'pc' ? `${+q.kg ? '+' + f(+q.kg, 2) + ' × ' : ''}${q.r} rép.` : `${f(+q.kg || 0, 2)} × ${q.r}`;
+const vSeance = () => {
+  const s = brouillon;
+  return `<section class="bloc"><div class="row sp"><button class="sec" data-a="quitter">‹ Retour</button>${s.on ? '<button class="pri" data-a="finir">Terminer la séance</button>' : '<span class="mut">Modifications enregistrées au fil de la saisie</span>'}</div>
+  <div class="g2" style="margin-top:16px"><label>Nom<input id="se-n" data-i="n" value="${esc(s.n)}"></label><label>Date<input id="se-d" data-i="d" type="date" value="${s.d}"></label></div>
+  ${s.x.map((l, i) => {
+    const e = exo(l.e) || { n: 'Exercice supprimé', type: 'kg', m1: [] }, p = setsPrec(l.e, s), d = precedente(l.e, s), sec = e.type === 's';
+    return `<article class="exo"><div class="row sp"><div><h3>${esc(e.n)}</h3><p class="sm mut">${e.m1.join(', ')}${l.r ? ' · objectif ' + esc(l.r) + (sec ? ' s' : ' rép.') : ''}${d ? ' · dernière fois le ' + court(d.d) : ''}</p></div>
+    <div class="row" style="gap:2px"><button class="ico" data-a="xhaut:${i}" aria-label="Monter" ${i ? '' : 'disabled style="opacity:.3"'}>↑</button><button class="sec" data-a="xchange:${i}">Changer</button><button class="ico" data-a="xoter:${i}" aria-label="Retirer l'exercice">✕</button></div></div>
+    <div class="sets"><div class="set ${sec ? 'pc0' : ''}"><span class="tete">N°</span><span class="tete">Avant</span>${sec ? '' : `<span class="tete">${e.type === 'pc' ? 'Lest kg' : 'Kg'}</span>`}<span class="tete">${sec ? 'Secondes' : 'Rép.'}</span><span class="tete">Fait</span><span></span></div>
+    ${l.sets.map((q, j) => { const a = p[Math.min(j, p.length - 1)]; return `<div class="set ${sec ? 'pc0' : ''} ${q.ok ? 'fait' : ''}" data-s="${i}:${j}"><span class="tete">${j + 1}</span><span class="tete">${p[j] ? txtSet(p[j], e.type) : '–'}</span>${sec ? '' : `<input id="kg-${i}-${j}" data-c="kg" inputmode="decimal" aria-label="Poids série ${j + 1}" placeholder="${a && +a.kg ? f(+a.kg, 2) : e.type === 'pc' ? '0' : ''}" value="${q.kg ?? ''}">`}<input id="r-${i}-${j}" data-c="r" inputmode="numeric" aria-label="Répétitions série ${j + 1}" placeholder="${a ? a.r : ''}" value="${q.r ?? ''}"><button class="chk" data-a="chk:${i}:${j}" aria-label="Série ${j + 1} faite" aria-pressed="${!!q.ok}">✓</button><button class="x" data-a="soter:${i}:${j}" aria-label="Supprimer la série ${j + 1}">✕</button></div>`; }).join('')}</div>
+    <button class="sec" style="margin-top:10px" data-a="splus:${i}">Ajouter une série</button></article>`;
+  }).join('')}
+  <div class="row" style="margin-top:18px"><button class="pri" data-a="xplus">Ajouter un exercice</button>${s.x.length ? '<button class="sec" data-a="enprog">Garder comme programme</button>' : ''}<button class="dang" data-a="ssuppr" style="margin-left:auto">Supprimer la séance</button></div>
+  <p class="sm mut" style="margin-top:14px">Les chiffres en gris viennent de ta dernière séance. Touche ✓ pour les reprendre tels quels. Seules les séries cochées comptent.</p></section>`;
+};
+const vProg = () => {
+  const t = brouillon;
+  return `<section class="bloc"><div class="row sp"><button class="sec" data-a="quitter">‹ Retour</button><button class="pri" data-a="progok">Enregistrer</button></div><label style="margin-top:16px">Nom du programme<input id="pg-n" data-i="n" value="${esc(t.n)}" placeholder="Ex. : Push, Jambes, Haut du corps"></label>
+  ${t.x.map((x, i) => `<article class="exo"><div class="row sp"><h3>${esc(exo(x.e)?.n || '?')}</h3><div class="row" style="gap:2px"><button class="ico" data-a="xhaut:${i}" aria-label="Monter" ${i ? '' : 'disabled style="opacity:.3"'}>↑</button><button class="sec" data-a="xchange:${i}">Changer</button><button class="ico" data-a="xoter:${i}" aria-label="Retirer">✕</button></div></div>
+  <div class="champs" style="margin-top:10px"><label>Séries<input id="ps-${i}" data-p="${i}:s" inputmode="numeric" value="${x.s}"></label><label>${exo(x.e)?.type === 's' ? 'Secondes visées' : 'Répétitions visées'}<input id="pr-${i}" data-p="${i}:r" value="${esc(x.r || '')}" placeholder="8-12"></label></div></article>`).join('') || '<p class="vide">Ajoute le premier exercice de ce programme.</p>'}
+  <div class="row" style="margin-top:18px"><button class="pri" data-a="xplus">Ajouter un exercice</button>${docs[t.id] ? '<button class="dang" data-a="progsuppr" style="margin-left:auto">Supprimer</button>' : ''}</div></section>`;
+};
+let tSauve = null;
+const sauver = tout => { if (brouillon?.k !== 's') return; const enAttente = tSauve; clearTimeout(tSauve); tSauve = null; const go = () => { tSauve = null; if (brouillon) put(brouillon.id, clone(brouillon)); }; if (!tout) tSauve = setTimeout(go, 600); else if (enAttente) go(); };
+addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') sauver(true); });
+
+let surChoix = null, filtreM = '';
+const dlgExo = fn => {
+  surChoix = fn; filtreM = '';
+  ouvrir(`<div><div class="row sp"><h2 id="dlg-t">Choisir un exercice</h2><button class="sec" data-a="fermer">Annuler</button></div><input id="rexo" type="search" placeholder="Chercher un exercice" aria-label="Chercher un exercice" autocomplete="off"><div class="chips" id="gexo"></div><ul class="liste" id="lexo"></ul><button class="sec" data-a="exo:">Créer un exercice</button></div>`);
+  listeExos();
+};
+const muscles = g => C.MUSCLES.find(m => m[0] === g)?.[1] || [];
+const listeExos = () => {
+  const q = norm($('#rexo').value);
+  $('#gexo').innerHTML = C.MUSCLES.map(([g]) => `<button data-a="gexo:${g}" aria-pressed="${filtreM === g}">${g}</button>`).join('');
+  $('#lexo').innerHTML = [...exos().values()].filter(e => !e.off && norm(e.n).includes(q) && (!filtreM || e.m1.some(m => muscles(filtreM).includes(m)))).sort((a, b) => a.n.localeCompare(b.n, 'fr')).map(e => `<li><button class="li" data-a="prendre:${e.id}"><span>${esc(e.n)}<small>${e.m1.join(', ')}</small></span><span>Choisir</span></button></li>`).join('') || '<li class="vide">Aucun exercice trouvé.</li>';
+};
+const dlgEditExo = (e, retour) => {
+  const t = C.MUSCLES.flatMap(m => m[1]), cur = e || { n: '', m1: [], m2: [], type: 'kg' };
+  ouvrir(`<form data-f="exo:${e?.id || ''}:${retour ? 1 : ''}"><h2 id="dlg-t">${e ? 'Modifier l\'exercice' : 'Nouvel exercice'}</h2><label>Nom<input id="ex-n" value="${esc(cur.n)}" required></label>
+  <label>Mesure<select id="ex-t">${[['kg', 'Poids et répétitions'], ['pc', 'Poids du corps (lest possible)'], ['s', 'Durée en secondes']].map(([k, n]) => `<option value="${k}" ${cur.type === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+  <fieldset style="border:0;padding:0;margin:0"><legend>Muscles travaillés</legend><p class="sm mut">Touche une fois pour principal (1 série), deux fois pour secondaire (une demi-série).</p><div class="chips" style="margin-top:10px">${t.map(m => { const n = cur.m1.includes(m) ? 1 : cur.m2.includes(m) ? 2 : 0; return `<button type="button" data-a="mus" data-m="${m}" data-n="${n}" aria-pressed="${n > 0}">${m}${['', ' · principal', ' · secondaire'][n]}</button>`; }).join('')}</div></fieldset>${pied(e && `exosuppr:${e.id}`)}</form>`);
+};
+const vExos = () => `<section class="bloc"><div class="row sp"><h1>Exercices</h1><button class="pri" data-a="exo:">Nouvel exercice</button></div>${C.MUSCLES.map(([g, ms]) => { const l = [...exos().values()].filter(e => !e.off && ms.includes(e.m1[0])).sort((a, b) => a.n.localeCompare(b.n, 'fr')); return l.length ? `<h2 style="margin-top:28px">${g}</h2><ul class="liste">${l.map(e => `<li><button class="li" data-a="exo:${e.id}"><span>${esc(e.n)}<small>${e.m1.join(', ')}${e.m2?.length ? ' + ' + e.m2.join(', ') : ''}</small></span><span class="mut">Modifier</span></button></li>`).join('')}</ul>` : ''; }).join('')}</section>`;
+
+/* ---------- Progression ---------- */
+const MES = { rm: ['Force estimée (1RM)', 'kg'], max: ['Charge max', 'kg'], vol: ['Volume par séance', 'kg'], rep: ['Répétitions max', 'rép.'] };
+const mesures = e => e.type === 's' ? { rep: ['Durée max', 's'] } : MES;
+const cleRef = (e, h) => e.type === 's' || !h.some(p => p.max > 0) ? 'rep' : 'rm';
+const VERD = { hausse: ['ok', 'Tu progresses'], plat: ['juste', 'Tu stagnes'], baisse: ['bas', 'En baisse'], attente: ['flou', 'Trop tôt'] };
+const suivis = () => { const s = seances(), ids = [...new Set(s.filter(x => !x.on).flatMap(x => x.x.map(l => l.e)))]; return ids.map(id => exo(id)).filter(Boolean).map(e => ({ e, h: C.histo(s, e) })).filter(o => o.h.length); };
+const vProgres = () => {
+  const l = suivis(); if (!l.length) return '<section class="bloc"><h1>Ta progression, exercice par exercice</h1><p style="margin:12px 0 20px;max-width:60ch">Termine une première séance pour voir tes courbes. À partir de quatre séances sur un même exercice, l\'appli te dit si tu progresses ou si tu stagnes.</p><button class="pri" data-a="sous:seances">Commencer une séance</button></section>';
+  const cur = l.find(o => o.e.id === ui.exo) || l[0]; ui.exo = cur.e.id;
+  const { e, h } = cur, M = mesures(e); if (!M[ui.mes]) ui.mes = Object.keys(M)[0];
+  const v = C.verdict(h, cleRef(e, h)), best = k => h.reduce((a, p) => p[k] > a[k] ? p : a), b = best(cleRef(e, h)), m = best('max');
+  const phrase = v.v === 'attente' ? `Encore ${v.n} séance${v.n > 1 ? 's' : ''} pour juger la tendance` : VERD[v.v][1] + (Math.abs(v.e) < .05 ? '' : ` : ${v.e >= 0 ? '+' : '−'}${f(Math.abs(v.e), 1)} %`);
+  return `<section class="bloc"><label>Exercice<select id="px">${l.map(o => `<option value="${o.e.id}" ${o.e.id === e.id ? 'selected' : ''}>${esc(o.e.n)}</option>`).join('')}</select></label>
+  <h1 style="margin-top:20px">${phrase}</h1><p class="mut" style="margin:8px 0 18px">${v.v === 'attente' ? '' : 'Moyenne de tes dernières séances comparée aux précédentes. '}${v.v === 'plat' ? 'Pistes : ajoute une répétition avant d\'ajouter du poids, une série par semaine, ou vérifie sommeil et calories.' : v.v === 'baisse' ? 'Fatigue ou manque de calories ? Une semaine allégée peut relancer.' : ''}</p>
+  <div class="kpi">${cleRef(e, h) === 'rm' ? `<div><b>${f(b.rm, 1)} kg</b>meilleur 1RM estimé, ${court(b.d)}</div><div><b>${f(m.max, 2)} kg</b>charge max, ${court(m.d)}</div>` : `<div><b>${f(b.rep, 0)}</b>${M.rep[0].toLowerCase()}, ${court(b.d)}</div>`}<div><b>${h.length}</b>séance${h.length > 1 ? 's' : ''}</div></div>
+  <div class="chips" style="margin-top:20px">${Object.entries(M).map(([k, [n]]) => `<button data-a="mes:${k}" aria-pressed="${ui.mes === k}">${n}</button>`).join('')}</div>
+  <div class="chart" id="graph"></div>
+  <details style="margin-top:12px" id="dt-p"><summary>Voir le détail des séances</summary><div class="scroll"><table><thead><tr><th>Date</th><th>Séries</th></tr></thead><tbody>${[...h].reverse().map(p => `<tr><td>${court(p.d)}</td><td>${p.sets.map(q => txtSet(q, e.type)).join(' · ')}</td></tr>`).join('')}</tbody></table></div></details></section>
+  <section class="bloc"><h2>Tous tes exercices</h2><ul class="liste">${l.map(o => { const w = C.verdict(o.h, cleRef(o.e, o.h)), [c, t] = VERD[w.v]; return `<li><button class="li" data-a="voirexo:${o.e.id}"><span>${esc(o.e.n)}<small>${o.h.length} séance${o.h.length > 1 ? 's' : ''}, dernière le ${court(o.h.at(-1).d)}</small></span><span class="st ${c}">${t}${w.e != null ? ` ${w.e >= 0 ? '+' : '−'}${f(Math.abs(w.e), 1)} %` : ''}</span></button></li>`; }).join('')}</ul></section>`;
+};
+const pas = max => { const p = 10 ** Math.floor(Math.log10(max || 1)), m = max / p; return (m <= 2 ? .5 : m <= 5 ? 1 : 2) * p; };
+const tracer = (box, pts, u, colonnes) => {
+  const dessin = () => {
+    const W = box.clientWidth, H = box.clientHeight; if (!W) return;
+    const vs = pts.map(p => p.v), hi = Math.max(...vs, 1), lo = colonnes ? 0 : Math.min(...vs), et = hi - lo || hi * .2 || 1, st = pas(colonnes ? hi : et * 1.2);
+    const y0 = colonnes ? 0 : Math.max(0, Math.floor((lo - et * .1) / st) * st), y1 = Math.max(y0 + st, Math.ceil(hi / st) * st);
+    const g = 48, d = 18, ht = 14, bs = 28, n = pts.length, t = pts.map(p => p.t), t0 = Math.min(...t), t1 = Math.max(...t), lar = (W - g - d) / n;
+    const X = i => colonnes ? g + lar * (i + .5) : t1 === t0 ? (g + W - d) / 2 : g + 6 + (t[i] - t0) / (t1 - t0) * (W - g - d - 12), Y = v => H - bs - (v - y0) / (y1 - y0) * (H - bs - ht);
+    let s = ''; for (let v = y0; v <= y1 + st / 1e6; v += st) s += `<line x1="${g}" x2="${W - d}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${g - 8}" y="${Y(v) + 4}" text-anchor="end">${f(v, st < 1 ? 1 : 0)}</text>`;
+    const pasX = Math.ceil(n / Math.max(2, Math.floor((W - g) / 72))); let dernX = 1e9;
+    for (let i = n - 1; i >= 0; i--) if (colonnes ? (n - 1 - i) % pasX === 0 : dernX - X(i) > 64) { dernX = X(i); s += `<text x="${Math.min(X(i), W - 22)}" y="${H - 6}" text-anchor="middle">${esc(pts[i].l)}</text>`; }
+    if (colonnes) pts.forEach((p, i) => { const w = Math.min(24, lar * .6), h = Y(0) - Y(p.v), r = Math.min(4, h); if (h > 0) s += `<path d="M${X(i) - w / 2} ${Y(0)}V${Y(p.v) + r}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}V${Y(0)}z" fill="var(--serie)"/>`; });
+    else { s += `<polyline points="${pts.map((p, i) => X(i) + ',' + Y(p.v)).join(' ')}" fill="none" stroke="var(--serie)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; if (n <= 30) pts.forEach((p, i) => s += `<circle cx="${X(i)}" cy="${Y(p.v)}" r="5" fill="var(--serie)" stroke="var(--bg)" stroke-width="2"/>`); }
+    box.innerHTML = `<svg role="img" aria-label="Évolution, dernière valeur ${f(vs.at(-1), 1)} ${u}">${s}</svg><div class="tip" hidden></div>`;
+    box.onpointermove = box.onpointerdown = ev => { const x = ev.clientX - box.getBoundingClientRect().left; let k = 0; for (let i = 1; i < n; i++) if (Math.abs(X(i) - x) < Math.abs(X(k) - x)) k = i; const e = $('.tip', box); e.hidden = false; e.textContent = `${pts[k].l} : ${f(pts[k].v, 1)} ${u}`; e.style.left = Math.min(W - 70, Math.max(70, X(k))) + 'px'; e.style.top = Math.max(46, Y(pts[k].v)) + 'px'; };
+    box.onpointerleave = () => $('.tip', box).hidden = true;
+  };
+  vivant = new ResizeObserver(dessin); vivant.observe(box);
+};
+const tracerProgres = () => { const b = $('#graph'); if (!b) return; const e = exo(ui.exo), h = C.histo(seances(), e); tracer(b, h.map(p => ({ v: p[ui.mes], t: C.jour(p.d).getTime(), l: court(p.d) })), mesures(e)[ui.mes][1]); };
+
+/* ---------- Volume ---------- */
+const volSem = l => C.volume(seances(), exo, l, C.plus(l, 6));
+const vVolume = () => {
+  const v = volSem(ui.sem), a = volSem(C.plus(ui.sem, -7)), cette = ui.sem === C.lundi(auj());
+  const ech = 25, w = n => Math.min(100, n / ech * 100), ligne = (n, x, y, c) => `<div class="vb ${c}" title="${n} : ${f(x, 1)} séries, ${f(y, 1)} la semaine d'avant"><span>${n}</span><span class="p"><i style="width:${w(x)}%"></i>${y ? `<u style="left:${w(y)}%"></u>` : ''}</span><b>${f(x, 1)}</b></div>`;
+  return `<section class="bloc"><div class="row sp"><h1>${f(v.total, 0)} série${v.total > 1 ? 's' : ''} ${cette ? 'cette semaine' : 'cette semaine-là'}</h1><div class="row" style="gap:2px"><button class="ico" data-a="sem:-7" aria-label="Semaine précédente">‹</button><b>${court(ui.sem)} – ${court(C.plus(ui.sem, 6))}</b><button class="ico" data-a="sem:7" aria-label="Semaine suivante">›</button></div></div>
+  <p class="mut" style="margin:8px 0 18px">${f(v.tonnage, 0)} kg soulevés au total${a.tonnage ? `, contre ${f(a.tonnage, 0)} kg la semaine d'avant` : ''}.</p>
+  ${C.MUSCLES.map(([g, ms]) => ligne(g, v.g[g] || 0, a.g[g] || 0, '') + (ms.length > 1 ? ms.filter(m => v.m[m] || a.m[m]).map(m => ligne(m, v.m[m] || 0, a.m[m] || 0, 's')).join('') : '')).join('')}
+  <p class="sm mut" style="margin-top:14px;max-width:70ch">Nombre de séries par muscle. La zone verte va de 10 à 20 séries par semaine, un repère courant pour prendre du muscle. Le trait vertical marque la semaine d'avant. Un muscle secondaire compte pour une demi-série.</p></section>
+  <section class="bloc"><h2>Séries sur 8 semaines</h2><div class="chips" style="margin-top:12px">${C.MUSCLES.map(([g]) => `<button data-a="grp:${g}" aria-pressed="${ui.grp === g}">${g}</button>`).join('')}</div><div class="chart" id="graph"></div></section>`;
+};
+const tracerVolume = () => { const b = $('#graph'); if (b) tracer(b, Array.from({ length: 8 }, (_, i) => C.plus(ui.sem, (i - 7) * 7)).map(l => ({ v: volSem(l).g[ui.grp] || 0, t: 0, l: court(l) })), 'séries', true); };
+
+/* ---------- Repos ---------- */
+let finRepos = 0, tRepos;
+const repos = s => { finRepos = Date.now() + s * 1000; clearInterval(tRepos); const e = $('#repos'); e.innerHTML = `<span aria-label="Repos restant"></span><button data-a="repos30">+30 s</button><button data-a="reposfin" aria-label="Arrêter le repos">✕</button>`; e.hidden = false; const tic = () => { const r = Math.ceil((finRepos - Date.now()) / 1000); if (r <= 0) { clearInterval(tRepos); e.hidden = true; toast('Repos terminé, à toi !'); return; } e.firstChild.textContent = `Repos ${Math.floor(r / 60)}:${String(r % 60).padStart(2, '0')}`; }; tic(); tRepos = setInterval(tic, 250); };
+
+/* ---------- Actions ---------- */
+const nouvelle = (n, x, t) => { const s = { k: 's', id: 's-' + uid(), n, d: auj(), t0: Date.now(), on: true, pc: +profil().poids || 70, x, ...(t ? { t } : {}) }; if (put(s.id, s)) { brouillon = clone(s); rendre(); scrollTo(0, 0); } };
+const rempl = (i, j) => { const l = brouillon.x[i], p = setsPrec(l.e, brouillon), a = p[Math.min(j, p.length - 1)], q = l.sets[j]; if (a) { if (q.r == null || q.r === '') q.r = a.r; if ((q.kg == null || q.kg === '') && +a.kg) q.kg = a.kg; } return q; };
+const confirme = (t, act, mot) => ouvrir(`<div><h2 id="dlg-t">${t}</h2><div class="row"><button class="pri" style="background:var(--bas);color:light-dark(#fff,#1a0505)" data-a="${act}">${mot}</button><button class="sec" data-a="fermer">Annuler</button></div></div>`);
+let aImporter = null;
+window.appli = {
+  // Bouton retour d'Android : true si l'appli l'a utilisé.
+  retour: () => { if (dlg.open) { fermer(); return true; } if (brouillon) { A.quitter(); return true; } const c = ui.tab === 'nutrition' ? 'n' : 's', d = SOUS[ui.tab][0][0]; if (ui[c] !== d) { A.sous(d); return true; } if (ui.tab !== 'nutrition') { A.tab('nutrition'); return true; } return false; },
+  message: t => toast(t),
+  majPrete: () => { $('#maj').hidden = false; },
+  recu: txt => {
+    let d; try { d = JSON.parse(txt); } catch { }
+    const o = d?.appli === CLE ? d.docs : null;
+    if (!o || typeof o !== 'object' || Array.isArray(o) || Object.entries(o).some(([id, v]) => !/^(profil|[jprcets]-[\w-]+)$/.test(id) || !v || typeof v !== 'object' || typeof v.k !== 'string')) return toast('Ce fichier n\'est pas une sauvegarde de l\'appli.');
+    aImporter = o; const n = k => Object.values(o).filter(v => v.k === k).length;
+    confirme(`Remplacer les données de ce téléphone par cette sauvegarde (${n('j')} jours, ${n('s')} séances) ?`, 'importer2', 'Remplacer');
+  }
+};
+const A = {
+  exporter: () => NATIF.exporter('nutrition-seances-' + auj() + '.json', JSON.stringify({ appli: CLE, date: auj(), docs })), importer: () => NATIF.importer(),
+  importer2: () => { if (!aImporter) return; if (NATIF.ecrire(JSON.stringify(aImporter))) { for (const k of Object.keys(docs)) delete docs[k]; Object.assign(docs, aImporter); brouillon = null; pret = true; note(''); toast('Données importées'); } else toast('L\'import n\'a pas pu être enregistré.'); aImporter = null; fermer(); rendre(); },
+  tab: t => { sauver(true); ui.tab = t; rendre(); }, sous: k => { sauver(true); brouillon = null; ui[ui.tab === 'nutrition' ? 'n' : 's'] = k; rendre(); scrollTo(0, 0); },
+  profil: dlgProfil, fermer, date: n => { ui.d = +n ? C.plus(ui.d, +n) : auj(); rendre(); }, per: p => { ui.per = +p; rendre(); }, filtre: k => { ui.filtre = k; rendre(); },
+  ajout: dlgAjout, choix: id => dlgQte(id, repasCible), ligne: (k, i) => dlgQte(jourDoc(ui.d).m[k][i].f, k, +i), gr: g => { $('#qte').value = g.replace('.', ','); apercu(); },
+  oter: (k, i) => { majJour(m => m[k].splice(+i, 1)); fermer(); },
+  copie: k => { majJour(m => m[k] = clone(jourDoc(C.plus(ui.d, -1)).m[k])); rendre(); },
+  modele: k => ouvrir(`<form data-f="modele:${k}"><h2 id="dlg-t">Garder ce repas</h2><label>Nom du repas<input id="mo-n" required placeholder="Ex. : porridge du matin"></label>${pied()}</form>`),
+  mettre: id => { if (majJour(m => m[repasCible] = [...(m[repasCible] || []), ...clone(docs[id].l)])) toast('Repas ajouté'); fermer(); },
+  supprrepas: id => { put(id, null); rendre(); }, vegan: () => { ui.vegan = !ui.vegan; const q = $('#rech').value; dlgAjout(repasCible); $('#rech').value = q; resultats(); },
+  supp: id => dlgSupp(id ? docs[id] : null), preset: i => { const [n, v, sem] = PRESETS[i]; dlgSupp({ n, v, sem }); }, supplus: () => $('#su-l').insertAdjacentHTML('beforeend', ligneSupp()),
+  suppr: id => { put(id, { ...docs[id], fin: auj() }); fermer(); },
+  produit: id => dlgProduit(id ? docs[id] : null), base: id => { baseProd = id || null; $('#pr-br').innerHTML = ''; $('#pr-b').value = ''; montrerBase(); }, supprprod: id => { put(id, { ...docs[id], off: true }); fermer(); },
+  scan: scanner, magasin, ean: parEan, neufean: e => dlgProduit({ n: '', o: {}, ean: e }), majok: () => { sauver(true); NATIF.appliquer(); }, majver: () => { const r = $('#maj-r').value.trim(); if (!NATIF.depot(r)) return toast('Écris-le sous la forme compte/depot.'); toast(r ? 'Recherche de mise à jour…' : 'Mises à jour coupées'); },
+  libre: () => nouvelle('Séance du ' + dateFr(auj(), { weekday: 'long' }), []), lancer: id => { const t = docs[id]; nouvelle(t.n, t.x.map(x => ({ e: x.e, r: x.r, sets: Array.from({ length: Math.max(1, +x.s || 1) }, () => ({})) })), id); },
+  reprendre: id => { brouillon = clone(docs[id]); rendre(); scrollTo(0, 0); }, quitter: () => { sauver(true); brouillon = null; rendre(); },
+  finir: () => {
+    const s = brouillon, x = s.x.map(l => ({ ...l, sets: C.faites(l.sets) })).filter(l => l.sets.length); if (!x.length) return toast('Coche au moins une série avant de terminer.');
+    clearTimeout(tSauve); tSauve = null; s.x = x; delete s.on; put(s.id, clone(s)); brouillon = null; A.reposfin(); rendre(); scrollTo(0, 0); toast(`Séance enregistrée : ${nbSets(s)} série${nbSets(s) > 1 ? 's' : ''}, ${f(tonnage(s), 0)} kg`);
+  },
+  ssuppr: () => confirme('Supprimer cette séance ? C\'est définitif.', 'ssuppr2', 'Supprimer'), ssuppr2: () => { clearTimeout(tSauve); tSauve = null; put(brouillon.id, null); brouillon = null; fermer(); },
+  splus: i => { const s = brouillon.x[i].sets, d = s.at(-1); s.push(d && d.kg != null ? { kg: d.kg } : {}); sauver(); rendre(); }, soter: (i, j) => { brouillon.x[i].sets.splice(+j, 1); sauver(); rendre(); },
+  chk: (i, j) => { const q = brouillon.x[i].sets[j]; if (q.ok) q.ok = false; else { rempl(+i, +j); if (!(+q.r > 0)) return toast('Indique d\'abord les répétitions.'); q.ok = true; if (brouillon.on) repos(120); } sauver(); rendre(); },
+  xhaut: i => { const x = brouillon.x; i = +i; [x[i - 1], x[i]] = [x[i], x[i - 1]]; sauver(); rendre(); }, xoter: i => { brouillon.x.splice(+i, 1); sauver(); rendre(); },
+  xplus: () => dlgExo(id => brouillon.x.push(brouillon.k === 's' ? { e: id, sets: (setsPrec(id, brouillon).length ? setsPrec(id, brouillon) : [1, 1, 1]).map(() => ({})) } : { e: id, s: 3, r: exo(id).type === 's' ? '45' : '8-12' })),
+  xchange: i => dlgExo(id => { const l = brouillon.x[i]; l.e = id; if (l.sets) l.sets = l.sets.map(() => ({})); }),
+  prendre: id => { surChoix?.(id); surChoix = null; sauver(); fermer(); }, gexo: g => { filtreM = filtreM === g ? '' : g; listeExos(); },
+  prog: id => { brouillon = id ? clone(docs[id]) : { k: 't', id: 't-' + uid(), n: '', x: [] }; rendre(); scrollTo(0, 0); },
+  progok: () => { if (!brouillon.n.trim()) return toast('Donne un nom au programme.'); if (!brouillon.x.length) return toast('Ajoute au moins un exercice.'); if (put(brouillon.id, clone(brouillon))) { brouillon = null; rendre(); } },
+  progsuppr: () => confirme('Supprimer ce programme ? Tes séances passées restent.', 'progsuppr2', 'Supprimer'), progsuppr2: () => { put(brouillon.id, null); brouillon = null; fermer(); },
+  enprog: () => { const s = brouillon, t = { k: 't', id: 't-' + uid(), n: s.n, x: s.x.map(l => ({ e: l.e, s: l.sets.length || 1, r: l.r || '8-12' })) }; if (put(t.id, t)) toast('Programme gardé : tu peux le renommer depuis Séances.'); },
+  exo: id => dlgEditExo(id ? exo(id) : null, !!surChoix && dlg.open), exosuppr: id => { cacheExos = null; put(id, { ...clone(exo(id)), k: 'e', off: true }); cacheExos = null; fermer(); },
+  mus: (_, b) => { const n = (+b.dataset.n + 1) % 3; b.dataset.n = n; b.setAttribute('aria-pressed', n > 0); b.textContent = b.dataset.m + ['', ' · principal', ' · secondaire'][n]; },
+  mes: k => { ui.mes = k; rendre(); }, voirexo: id => { ui.exo = id; rendre(); scrollTo(0, 0); }, sem: n => { ui.sem = C.plus(ui.sem, +n); rendre(); }, grp: g => { ui.grp = g; rendre(); },
+  repos30: () => { finRepos += 30000; }, reposfin: () => { clearInterval(tRepos); $('#repos').hidden = true; }
+};
+const F = {
+  scan: () => { const c = $('#sc-n').value.replace(/\D/g, ''), e = c.length === 12 ? '0' + c : c; if (![8, 13].includes(e.length) || !window.Scan.cle(e)) return toast('Ce numéro n\'est pas un code-barres valide.'); parEan(e); },
+  qte: (id, k, i) => { const g = num($('#qte').value); if (!(g > 0)) return toast('Indique une quantité.'); const l = { f: id, g, n: aliment(id).n }; if (!majJour(m => { m[k] ||= []; i === '' ? m[k].push(l) : m[k][i] = l; })) return; if (i === '') { toast('Ajouté'); dlgAjout(k); } else fermer(); },
+  modele: k => { const n = $('#mo-n').value.trim(); if (!n) return; const id = 'r-' + uid(); put(id, { k: 'r', id, n, l: clone(jourDoc(ui.d).m[k]) }); fermer(); toast('Repas gardé'); },
+  profil: () => { const p = { k: 'profil' }; for (const c of ['age', 'taille', 'poids', 'act', 'obj', 'prot', 'kcal', 'phy']) { const v = num($('#pf-' + c).value); if (v != null) p[c] = v; } p.sexe = $('#pf-sexe').value; if (put('profil', p)) fermer(); },
+  supp: id => {
+    const v = {}; $$('.su').forEach(l => { const k = $('select', l).value, q = num($('input', l).value); if (k && q > 0) v[k] = q; }); const sem = num($('#su-s').value);
+    if (!Object.keys(v).length) return toast('Indique au moins un nutriment et sa quantité.'); if (!(sem > 0)) return toast('Indique le nombre de prises par semaine.');
+    const c = { n: $('#su-n').value.trim(), v, sem, d: $('#su-d').value || auj() }, vieux = docs[id];
+    // Nouvelle date de début : l'ancienne dose reste comptée avant.
+    if (vieux && vieux.d < c.d) { put(id, { ...vieux, fin: c.d }); id = ''; }
+    id ||= 'c-' + uid(); if (put(id, { k: 'c', id, ...c })) fermer();
+  },
+  produit: id => {
+    const o = {}; for (const k of [...ETIQ.map(e => e[0]), ...PLUSN]) { const v = num($('#pr-' + k).value); if (v != null && v >= 0) o[k] = v; }
+    if (ETIQ.some(([k, r]) => r && o[k] == null)) return toast('Complète calories, lipides, glucides et protéines.');
+    const b = baseProd ? aliment(baseProd).x : null, x = C.NUT.map((n, i) => o[n.k] ?? (b ? b[i] : null));
+    if (o.sel != null && o.na == null) x[C.IX.na] = o.sel * 400;
+    if (o.b12 == null && b == null) x[C.IX.b12] = 0; // non indiquée = non enrichi
+    const neuf = !id; id ||= 'p-' + uid();
+    if (!put(id, { k: 'p', id, n: $('#pr-n').value.trim(), o, x, base: baseProd, por: num($('#pr-por').value) || null, ...(eanProd ? { ean: eanProd } : {}) })) return;
+    if (neuf && repasCible && ui.n === 'journal') dlgQte(id, repasCible); else fermer();
+  },
+  exo: (id, retour) => {
+    const m = n => $$('[data-m]').filter(b => b.dataset.n === String(n)).map(b => b.dataset.m); if (!m(1).length) return toast('Choisis au moins un muscle principal.');
+    id ||= 'e-' + uid(); const e = { k: 'e', id, n: $('#ex-n').value.trim(), type: $('#ex-t').value, m1: m(1), m2: m(2) }; if (!put(id, e)) return; cacheExos = null; if (retour && surChoix) A.prendre(id); else fermer();
+  }
+};
+document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const [n, ...a] = b.dataset.a.split(':'); if (n !== 'mus' && n !== 'exo') cacheExos = null; A[n](...a, ...(n === 'mus' ? [null, b] : [])); });
+document.addEventListener('submit', e => { e.preventDefault(); const [n, ...a] = e.target.dataset.f.split(':'); cacheExos = null; F[n](...a); });
+let tr; document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'rech') { clearTimeout(tr); tr = setTimeout(() => $('#rech') && resultats(), 120); }
+  else if (t.id === 'rexo') listeExos();
+  else if (t.id === 'qte') apercu();
+  else if (t.id === 'pr-b') $('#pr-br').innerHTML = chercher(t.value, 6, false).map(a => liAlim(a, 'base')).join('');
+  else if (t.dataset.i && brouillon) { if (t.dataset.i !== 'd' || t.value) brouillon[t.dataset.i] = t.value; sauver(); }
+  else if (t.dataset.p && brouillon) { const [i, k] = t.dataset.p.split(':'); brouillon.x[i][k] = k === 's' ? Math.min(20, num(t.value) || 1) : t.value; }
+  else if (t.dataset.c && brouillon) {
+    const li = t.closest('.set'), [i, j] = li.dataset.s.split(':'), q = brouillon.x[i].sets[j], v = num(t.value); if (v == null) delete q[t.dataset.c]; else q[t.dataset.c] = t.dataset.c === 'r' ? Math.round(v) : v;
+    if (!(+q.r > 0) && q.ok) { q.ok = false; li.classList.remove('fait'); } sauver();
+  }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'px') { ui.exo = t.value; t.blur(); rendre(); } else if (t.id === 'pr-img' && t.files[0]) lirePhoto(t.files[0]);
+  else if (t.dataset.c === 'r' && brouillon) { // répétitions saisies = série faite
+    const li = t.closest('.set'), [i, j] = li.dataset.s.split(':'), q = brouillon.x[i].sets[j];
+    if (+q.r > 0 && !q.ok) { rempl(+i, +j); q.ok = true; li.classList.add('fait'); const kg = $('[data-c=kg]', li); if (kg && q.kg != null) kg.value = q.kg; $('.chk', li).setAttribute('aria-pressed', 'true'); if (brouillon.on) repos(120); sauver(); }
+  }
+});
+
+/* ---------- Démarrage ---------- */
+const demarrer = d => {
+  if (d?.ui) ui = { ...ui, ...d.ui };
+  rendre();
+  chargerAliments().then(rafraichir, () => note('La table des aliments n\'a pas pu être chargée. Recharge la page.'));
+  ouvrirStock();
+  NATIF?.pret(); // cette version démarre bien : pas de retour en arrière
+  window.claude?.use?.('sample').then(async s => { photoOk = !!(s && (await s.limits()).images); const p = $('#pr-photo'); if (p) p.hidden = !photoOk; }).catch(() => { });
+};
+window.claude?.hot?.ready ? window.claude.hot.ready(demarrer) : demarrer(window.claude?.hot?.data);
+}

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Nutrition et séances</title>
+<meta name="claude:search" content="Carnet personnel en français avec deux onglets : nutrition et musculation. On y note ses repas (petit-déjeuner, déjeuner, dîner, collations) à partir de la table Ciqual, on lit ses apports en vitamines et minéraux et les manques probables, puis on suit ses séances, sa progression par exercice et son volume par muscle. Bandeau vert profond, touches orange. Proche d'un compteur de calories et d'un journal d'entraînement.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Outfit:wght@600;700&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <div class="in">
+    <nav class="main" aria-label="Rubriques">
+      <button id="nav-nutrition" data-a="tab:nutrition">Nutrition</button>
+      <button id="nav-seances" data-a="tab:seances">Séances</button>
+      <button id="nav-profil" class="ghost" data-a="profil">Profil</button>
+    </nav>
+    <nav class="sub" id="sub" aria-label="Sous-rubriques"></nav>
+  </div>
+</header>
+<p id="note" role="status" hidden></p>
+<main id="vue"><p class="vide">Chargement de tes données…</p></main>
+<footer><div class="in">Composition des aliments : table Ciqual 2020, Anses (CC BY 4.0), complétée par l'USDA. Produits de magasin : Open Food Facts (ODbL). Apports de référence : EFSA, adultes. Cette appli estime des apports, elle ne pose pas de diagnostic : seule une prise de sang confirme une carence.</div></footer>
+<div id="maj" hidden><span>Mise à jour prête</span><button data-a="majok">Appliquer</button></div>
+<div id="repos" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="dlg" aria-labelledby="dlg-t"></dialog>
+<script src="calc.js"></script>
+<script src="scan.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

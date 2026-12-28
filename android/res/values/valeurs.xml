@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="nom">Nutrition et séances</string>
+  <color name="vert">#12492F</color>
+  <style name="Appli" parent="@android:style/Theme.DeviceDefault.Light">
+    <item name="android:windowNoTitle">true</item>
+    <item name="android:windowActionBar">false</item>
+    <item name="android:statusBarColor">@color/vert</item>
+    <item name="android:navigationBarColor">@color/vert</item>
+    <item name="android:windowLightStatusBar">false</item>
+    <item name="android:windowBackground">@color/vert</item>
+  </style>
+  <string name="base_maj" translatable="false">https://raw.githubusercontent.com/</string>
+  <bool name="essai">false</bool>
+</resources>

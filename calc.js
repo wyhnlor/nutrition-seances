@@ -1,0 +1,172 @@
+// Calculs purs (sans page) : nutriments, cibles, bilan, progression, volume.
+(function (root) {
+  // clé, nom, unité, famille (m = macro, v = vitamine, o = minéral/oligo, g = gras), clé en vegan
+  const NUT = [
+    ['kcal', 'Calories', 'kcal', 'm'], ['prot', 'Protéines', 'g', 'm', 1], ['gluc', 'Glucides', 'g', 'm'], ['lip', 'Lipides', 'g', 'm'],
+    ['sucres', 'Sucres', 'g', 'm'], ['fibres', 'Fibres', 'g', 'm'], ['ags', 'Graisses saturées', 'g', 'g'], ['agm', 'Mono-insaturés', 'g', 'g'],
+    ['agp', 'Poly-insaturés', 'g', 'g'], ['ala', 'Oméga-3 végétal (ALA)', 'g', 'g', 1], ['la', 'Oméga-6 (LA)', 'g', 'g'], ['epa', 'Oméga-3 EPA + DHA', 'mg', 'g', 1],
+    ['sel', 'Sel', 'g', 'm'], ['ca', 'Calcium', 'mg', 'o', 1], ['cu', 'Cuivre', 'mg', 'o'], ['fe', 'Fer', 'mg', 'o', 1], ['i', 'Iode', 'µg', 'o', 1],
+    ['mg', 'Magnésium', 'mg', 'o'], ['mn', 'Manganèse', 'mg', 'o'], ['p', 'Phosphore', 'mg', 'o'], ['k', 'Potassium', 'mg', 'o'], ['se', 'Sélénium', 'µg', 'o', 1],
+    ['na', 'Sodium', 'mg', 'o'], ['zn', 'Zinc', 'mg', 'o', 1], ['a', 'Vitamine A', 'µg', 'v'], ['d', 'Vitamine D', 'µg', 'v', 1], ['e', 'Vitamine E', 'mg', 'v'],
+    ['k1', 'Vitamine K1', 'µg', 'v'], ['c', 'Vitamine C', 'mg', 'v'], ['b1', 'Vitamine B1', 'mg', 'v'], ['b2', 'Vitamine B2', 'mg', 'v', 1], ['b3', 'Vitamine B3', 'mg', 'v'],
+    ['b5', 'Vitamine B5', 'mg', 'v'], ['b6', 'Vitamine B6', 'mg', 'v'], ['b9', 'Vitamine B9 (folates)', 'µg', 'v'], ['b12', 'Vitamine B12', 'µg', 'v', 1]
+  ].map(([k, n, u, f, veg], i) => ({ k, n, u, f, veg: !!veg, i }));
+  const IX = Object.fromEntries(NUT.map(n => [n.k, n.i]));
+  // Nutriments suivis dans le bilan (les autres restent visibles en détail)
+  const SUIVI = ['b12', 'd', 'i', 'fe', 'zn', 'ca', 'se', 'ala', 'epa', 'prot', 'b2', 'a', 'c', 'e', 'k1', 'b1', 'b3', 'b5', 'b6', 'b9', 'mg', 'k', 'p', 'cu', 'mn', 'la', 'fibres', 'ags', 'na'];
+  // Pauvres dans le végétal : une valeur sous le seuil de mesure ne doit pas rassurer.
+  const STRICT = new Set(['b12', 'd', 'i', 'epa']);
+
+  const kcalCible = p => {
+    if (+p.kcal > 0) return +p.kcal;
+    if (!p.sexe || !p.poids || !p.taille || !p.age) return 2200;
+    const base = 10 * p.poids + 6.25 * p.taille - 5 * p.age + (p.sexe === 'h' ? 5 : -161);
+    return Math.round((base * (+p.act || 1.55) * (1 + (+p.obj || 0) / 100)) / 10) * 10;
+  };
+
+  // Références EFSA adultes. t = à atteindre, max = à ne pas dépasser, ul = limite de sécurité.
+  const cibles = p => {
+    const kcal = kcalCible(p), MJ = kcal * 4.184 / 1000, h = p.sexe !== 'f' && p.sexe !== 'm', phy = +p.phy || 900;
+    const zinc = { 300: [9.4, 7.5], 600: [11.7, 9.3], 900: [14, 11], 1200: [16.3, 12.7] }[phy] || [14, 11];
+    const poids = +p.poids || 70;
+    const prot = Math.round(poids * (+p.prot || 1.6));
+    const lip = Math.round(kcal * .3 / 9);
+    return {
+      kcal: { t: kcal }, prot: { t: prot }, lip: { t: lip }, gluc: { t: Math.max(0, Math.round((kcal - prot * 4 - lip * 9) / 4)) },
+      fibres: { t: 25 }, ags: { max: +(kcal * .1 / 9).toFixed(1) }, ala: { t: +(kcal * .005 / 9).toFixed(2) }, la: { t: +(kcal * .04 / 9).toFixed(1) }, epa: { t: 250 },
+      ca: { t: +p.age && p.age < 25 ? 1000 : 950, ul: 2500 }, cu: { t: h ? 1.6 : 1.5, ul: 5 }, fe: { t: p.sexe === 'f' ? 16 : 11, ul: 40 }, i: { t: 150, ul: 600 },
+      mg: { t: h ? 350 : 300 }, mn: { t: 3 }, p: { t: 550 }, k: { t: 3500 }, se: { t: 70, ul: 255 }, na: { max: 2000 }, zn: { t: zinc[h ? 0 : 1], ul: 25 },
+      a: { t: h ? 750 : 650 }, d: { t: 15, ul: 100 }, e: { t: h ? 13 : 11, ul: 300 }, k1: { t: 70 }, c: { t: h ? 110 : 95 }, b1: { t: +(MJ * .1).toFixed(2) },
+      b2: { t: 1.6 }, b3: { t: +(MJ * 1.6).toFixed(1) }, b5: { t: 5 }, b6: { t: h ? 1.7 : 1.6, ul: 12 }, b9: { t: 330 }, b12: { t: 4 }
+    };
+  };
+
+  // lignes : [{x: valeurs/100 g, g: grammes}]. lo = certain, hi = si les "< seuil" valaient le seuil, miss = part des calories sans donnée.
+  const somme = lignes => {
+    const lo = NUT.map(() => 0), hi = NUT.map(() => 0), mk = NUT.map(() => 0);
+    let kc = 0;
+    for (const { x, g } of lignes) {
+      const q = g / 100, e = (x[0] || 0) * q;
+      kc += e;
+      for (let i = 0; i < NUT.length; i++) {
+        const v = x[i];
+        if (v == null) mk[i] += e;
+        else if (v < 0) hi[i] -= v * q;
+        else { lo[i] += v * q; hi[i] += v * q; }
+      }
+    }
+    return { lo, hi, miss: mk.map(m => kc ? m / kc : 0), kcal: kc };
+  };
+
+  // Une grosse dose de B12 est peu absorbée (~1,5 µg par le facteur intrinsèque + ~1 % du reste) :
+  // on la ramène à l'équivalent alimentaire (absorbé à 40 %).
+  const b12Equiv = d => Math.min(.4 * d, 1.5) / .4 + .01 * Math.max(0, d - 3.75) / .4;
+  const apportSupp = (supps, date) => {
+    const o = {}, brut = {};
+    for (const s of supps) {
+      if (s.off || (s.d && s.d > date) || (s.fin && s.fin <= date)) continue;
+      for (const [k, v] of Object.entries(s.v || {})) {
+        const j = (+s.sem || 7) / 7;
+        o[k] = (o[k] || 0) + (k === 'b12' ? b12Equiv(+v) : +v) * j;
+        brut[k] = (brut[k] || 0) + +v * j;
+      }
+    }
+    return { o, brut };
+  };
+
+  // jours : [{date, lignes}] déjà filtrés (journées complètes)
+  const bilan = (jours, supps, profil) => {
+    const T = cibles(profil), n = jours.length;
+    if (!n) return [];
+    const A = NUT.map(() => ({ lo: 0, hi: 0, miss: 0, sup: 0 }));
+    for (const j of jours) {
+      const s = somme(j.lignes), sp = apportSupp(supps, j.date).o;
+      NUT.forEach((nu, i) => { const e = sp[nu.k] || 0; A[i].lo += (s.lo[i] + e) / n; A[i].hi += (s.hi[i] + e) / n; A[i].miss += s.miss[i] / n; A[i].sup += e / n; });
+    }
+    return SUIVI.map(k => ({ ...NUT[IX[k]], ...A[IX[k]], ...T[k], ...etat(k, A[IX[k]], T[k]) }));
+  };
+  const etat = (k, a, c) => {
+    if (c.max) return { pct: a.lo / c.max, st: a.lo > c.max * 1.05 ? 'haut' : 'ok' };
+    const pct = a.lo / c.t;
+    if (c.ul && a.lo > c.ul) return { pct, st: 'haut' };
+    if (pct >= .9) return { pct, st: 'ok' };
+    // Le manque de données peut expliquer l'écart : on ne conclut pas.
+    const potentiel = Math.max(a.hi, a.miss < .95 ? a.lo / (1 - a.miss) : a.hi) / c.t;
+    if (!STRICT.has(k) && (potentiel >= .9 && potentiel - pct > .1 || a.miss > .5)) return { pct, st: 'flou' };
+    return { pct, st: pct >= .7 ? 'juste' : 'bas' };
+  };
+
+  // ---- Séances ----
+  const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const jour = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d, 12); };
+  const plus = (s, n) => { const d = jour(s); d.setDate(d.getDate() + n); return iso(d); };
+  const lundi = s => plus(s, -((jour(s).getDay() + 6) % 7));
+  const charge = (set, type, pc) => (+set.kg || 0) + (type === 'pc' ? +pc || 0 : 0);
+  const rm = (kg, r) => r <= 0 ? 0 : r === 1 ? kg : kg * (1 + r / 30); // Epley
+  const faites = sets => sets.filter(s => s.ok && +s.r > 0);
+
+  // Un point par séance terminée pour un exercice
+  const histo = (seances, ex) => seances.filter(s => !s.on).flatMap(s => {
+    const sets = s.x.filter(l => l.e === ex.id).flatMap(l => faites(l.sets));
+    if (!sets.length) return [];
+    const c = q => charge(q, ex.type, s.pc);
+    const mieux = m => Math.max(...sets.map(m));
+    return [{ d: s.d, id: s.id, rm: mieux(q => rm(c(q), +q.r)), max: mieux(c), vol: sets.reduce((a, q) => a + c(q) * +q.r, 0), rep: mieux(q => +q.r), sets }];
+  }).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
+  const moy = a => a.reduce((x, y) => x + y, 0) / a.length;
+  // Compare les 3 dernières séances aux 3 précédentes
+  const verdict = (h, cle) => {
+    if (h.length < 4) return { v: 'attente', n: 4 - h.length };
+    const k = Math.min(3, Math.floor(h.length / 2));
+    const b = moy(h.slice(-k).map(p => p[cle])), a = moy(h.slice(-2 * k, -k).map(p => p[cle]));
+    const e = a ? (b - a) / a * 100 : 0;
+    return { v: e > 2 ? 'hausse' : e < -2 ? 'baisse' : 'plat', e };
+  };
+
+  const MUSCLES = [
+    ['Jambes', ['Quadriceps', 'Ischios', 'Fessiers', 'Adducteurs', 'Mollets']], ['Pectoraux', ['Pectoraux']], ['Dos', ['Grand dorsal', 'Haut du dos', 'Lombaires']],
+    ['Épaules', ['Épaules']], ['Bras', ['Biceps', 'Triceps', 'Avant-bras']], ['Tronc', ['Abdos']]
+  ];
+  // Séries par muscle : 1 pour un muscle principal, 0,5 pour un secondaire. Un groupe compte au plus 1 par série.
+  const volume = (seances, exo, du, au) => {
+    const m = {}, g = {}, ton = {};
+    let total = 0, tonnage = 0;
+    for (const s of seances) {
+      if (s.on || s.d < du || s.d > au) continue;
+      for (const l of s.x) {
+        const e = exo(l.e); if (!e) continue;
+        const ok = faites(l.sets), n = ok.length;
+        const kg = e.type === 's' ? 0 : ok.reduce((a, q) => a + charge(q, e.type, s.pc) * +q.r, 0);
+        total += n; tonnage += kg;
+        const poids = {};
+        (e.m2 || []).forEach(x => poids[x] = .5); (e.m1 || []).forEach(x => poids[x] = 1);
+        for (const x in poids) m[x] = (m[x] || 0) + n * poids[x];
+        for (const [nom, ms] of MUSCLES) {
+          const w = Math.max(0, ...ms.map(x => poids[x] || 0));
+          if (w) { g[nom] = (g[nom] || 0) + n * w; ton[nom] = (ton[nom] || 0) + kg * w; }
+        }
+      }
+    }
+    return { m, g, ton, total, tonnage };
+  };
+
+  const X = (id, n, m1, m2 = '', type = 'kg') => ({ id, n, m1: m1.split(','), m2: m2 ? m2.split(',') : [], type });
+  const EXOS = [
+    X('squat', 'Squat barre', 'Quadriceps,Fessiers', 'Ischios,Adducteurs,Lombaires'), X('front', 'Front squat', 'Quadriceps', 'Fessiers,Abdos'), X('presse', 'Presse à cuisses', 'Quadriceps,Fessiers', 'Ischios'),
+    X('hack', 'Hack squat', 'Quadriceps', 'Fessiers'), X('bulgare', 'Squat bulgare', 'Quadriceps,Fessiers', 'Ischios'), X('fentes', 'Fentes', 'Quadriceps,Fessiers', 'Ischios'),
+    X('legext', 'Leg extension', 'Quadriceps'), X('legcurl', 'Leg curl', 'Ischios'), X('rdl', 'Soulevé de terre roumain', 'Ischios,Fessiers', 'Lombaires'),
+    X('sdt', 'Soulevé de terre', 'Ischios,Fessiers,Lombaires', 'Quadriceps,Haut du dos,Avant-bras'), X('hip', 'Hip thrust', 'Fessiers', 'Ischios'), X('add', 'Adducteurs machine', 'Adducteurs'),
+    X('mollet', 'Mollets debout', 'Mollets'), X('molleta', 'Mollets assis', 'Mollets'),
+    X('dc', 'Développé couché barre', 'Pectoraux', 'Triceps,Épaules'), X('dch', 'Développé couché haltères', 'Pectoraux', 'Triceps,Épaules'), X('di', 'Développé incliné', 'Pectoraux', 'Épaules,Triceps'),
+    X('ecarte', 'Écarté à la poulie', 'Pectoraux'), X('pompes', 'Pompes', 'Pectoraux', 'Triceps,Épaules', 'pc'), X('dips', 'Dips', 'Pectoraux,Triceps', 'Épaules', 'pc'),
+    X('traction', 'Tractions', 'Grand dorsal', 'Biceps,Haut du dos', 'pc'), X('tirage', 'Tirage vertical', 'Grand dorsal', 'Biceps,Haut du dos'), X('rowb', 'Rowing barre', 'Haut du dos,Grand dorsal', 'Biceps,Lombaires'),
+    X('rowh', 'Rowing haltère', 'Grand dorsal,Haut du dos', 'Biceps'), X('rowp', 'Tirage horizontal poulie', 'Haut du dos,Grand dorsal', 'Biceps'), X('face', 'Face pull', 'Haut du dos,Épaules'),
+    X('shrug', 'Shrugs', 'Haut du dos', 'Avant-bras'), X('lomb', 'Extension lombaire', 'Lombaires', 'Fessiers,Ischios', 'pc'),
+    X('dm', 'Développé militaire', 'Épaules', 'Triceps'), X('dmh', 'Développé épaules haltères', 'Épaules', 'Triceps'), X('lat', 'Élévations latérales', 'Épaules'), X('ois', 'Oiseau', 'Épaules', 'Haut du dos'),
+    X('curl', 'Curl barre', 'Biceps', 'Avant-bras'), X('curlh', 'Curl haltères', 'Biceps', 'Avant-bras'), X('marteau', 'Curl marteau', 'Biceps,Avant-bras'), X('pupitre', 'Curl pupitre', 'Biceps'),
+    X('trip', 'Extension triceps poulie', 'Triceps'), X('barfront', 'Barre au front', 'Triceps'), X('tnuque', 'Extension triceps nuque', 'Triceps'), X('dcserre', 'Développé couché serré', 'Triceps', 'Pectoraux,Épaules'),
+    X('crunch', 'Crunch poulie', 'Abdos'), X('releve', 'Relevé de jambes', 'Abdos', '', 'pc'), X('gainage', 'Gainage', 'Abdos', '', 's')
+  ];
+
+  root.Calc = { NUT, IX, SUIVI, kcalCible, cibles, somme, bilan, etat, apportSupp, b12Equiv, iso, jour, plus, lundi, charge, rm, faites, histo, verdict, volume, MUSCLES, EXOS };
+})(typeof module === 'undefined' ? window : module.exports);
