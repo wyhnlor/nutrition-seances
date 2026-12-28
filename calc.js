@@ -154,8 +154,8 @@
 
   // ---- Plat estimé par Claude à partir d'une photo ----
   const PLAT = NUT.filter(n => !['sel', 'agm', 'agp'].includes(n.k));
-  const demandePlat = (texte, g, vegan) => `Estime ce que contient le plat de la photo, pour mon carnet de nutrition.
-${texte ? 'Ce que c\'est : ' + texte + '\n' : ''}${g ? 'Quantité mangée : ' + g + ' g. Utilise ce poids.\n' : 'Je ne connais pas le poids : estime-le.\n'}${vegan ? 'Je mange vegan : suppose des ingrédients végétaux, sauf si je dis le contraire.\n' : ''}
+  const demandePlat = (texte, g, vegan, main) => `Estime ce que contient le plat de la photo, pour mon carnet de nutrition.
+${texte ? 'Ce que c\'est : ' + texte + '\n' : ''}${g ? 'Quantité mangée : ' + g + ' g. Utilise ce poids.\n' : 'Je ne connais pas le poids : estime-le.\n'}${vegan ? 'Je mange vegan : suppose des ingrédients végétaux, sauf si je dis le contraire.\n' : ''}Si une main est visible à côté du plat, c'est la mienne : sers-t'en comme échelle pour juger la taille et le poids. ${main > 0 ? `Elle mesure ${main} cm` : 'Compte environ 18 cm'} du pli du poignet au bout du majeur. Elle ne fait pas partie du plat.
 Une estimation grossière suffit, ne me pose pas de question. Réponds uniquement par un bloc de code JSON, sans rien autour, avec cette forme :
 {"plat": "nom court", "poids_g": nombre, "remarque": "une phrase sur ce qui est le plus incertain", "v": {"kcal": nombre, "prot": nombre}}
 Dans "v", mets les quantités pour TOUTE la portion mangée (pas pour 100 g), en nombres simples, avec ces clés : ${PLAT.map(n => `${n.k} (${n.n}, ${n.u})`).join(', ')}. Laisse de côté une clé que tu ne peux vraiment pas estimer.`;
@@ -170,6 +170,20 @@ Dans "v", mets les quantités pour TOUTE la portion mangée (pas pour 100 g), en
     if (v('kcal') > g * 9.1 || v('prot') + v('gluc') + v('lip') > g * 1.05) return { err: 'Ces chiffres sont impossibles pour ce poids. Demande à Claude de les refaire.' };
     const x = NUT.map(n => { const q = n.k === 'sel' ? (v('na') == null ? null : v('na') / 400) : v(n.k); return q == null ? null : +(q * 100 / g).toPrecision(4); });
     return { n: String(o.plat || 'Plat en photo').slice(0, 80), g, x, note: typeof o.remarque === 'string' ? o.remarque.slice(0, 300) : '' };
+  };
+
+  // Enchaînement des programmes : {faits (rangs déjà faits dans ce tour), suiv (rang du prochain), rang(séance)}
+  const enchaine = (progs, seances) => {
+    const nom = s => String(s || '').trim().toLowerCase(), n = progs.length, rang = s => { const i = progs.findIndex(p => p.id === s.t); return i >= 0 ? i : progs.findIndex(p => nom(p.n) === nom(s.n)); };
+    let faits = new Map(), der = -1;
+    for (const s of seances.filter(s => !s.on).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : (a.t0 || 0) - (b.t0 || 0))) {
+      const i = rang(s); if (i < 0) continue;
+      if (faits.has(i) || der === n - 1) faits = new Map(); // nouveau tour
+      faits.set(i, s.d); der = i;
+    }
+    let suiv = n ? (der + 1) % n : -1;
+    if (der >= 0 && der < n - 1) for (let k = 1; k < n; k++) { const i = (der + k) % n; if (!faits.has(i)) { suiv = i; break; } }
+    return { faits, suiv, rang };
   };
 
   const MUSCLES = [
@@ -217,5 +231,5 @@ Dans "v", mets les quantités pour TOUTE la portion mangée (pas pour 100 g), en
     X('crunch', 'Crunch poulie', 'Abdos'), X('releve', 'Relevé de jambes', 'Abdos', '', 'pc'), X('gainage', 'Gainage', 'Abdos', '', 's')
   ];
 
-  root.Calc = { NUT, IX, SUIVI, kcalCible, cibles, somme, bilan, etat, apportSupp, b12Equiv, iso, jour, plus, lundi, charge, rm, faites, histo, verdict, seuil, palier, conseil, suivant, demandePlat, lirePlat, volume, MUSCLES, EXOS };
+  root.Calc = { NUT, IX, SUIVI, kcalCible, cibles, somme, bilan, etat, apportSupp, b12Equiv, iso, jour, plus, lundi, charge, rm, faites, histo, verdict, seuil, palier, conseil, suivant, enchaine, demandePlat, lirePlat, volume, MUSCLES, EXOS };
 })(typeof module === 'undefined' ? window : module.exports);

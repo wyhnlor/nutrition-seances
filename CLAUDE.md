@@ -8,6 +8,7 @@ Appli Android en français (tutoiement) : HTML/CSS/JS sans dépendance, affiché
 - Progression : `conseil` dans `calc.js` monte le poids au-delà de 10 répétitions (ou du haut de l'objectif s'il exclut 10).
 - Objectif en direct : `suivant` dans `calc.js` donne la série suivante d'après celle qu'on vient de cocher (`cibleDe`, `majCibles` dans `app.js`) ; `profil.dyn === false` le coupe.
 - Repos : `Minuteur.java` (APK 1.6) sonne même appli fermée ; réglages `profil.repos` (secondes) et `profil.rm` (`appli`, `tel`, `non`).
+- Enchaînement des programmes : `enchaine` dans `calc.js` (vert = fait dans ce tour, bleu = prochain) ; ordre dans `o`, `hors: true` pour exclure un programme ; jours d'entraînement dans `profil.jours` (0 = dimanche), projetés par `planning` dans le calendrier.
 - Ne jamais changer les identifiants ni la forme des données (`profil`, `j-<date>`, `p- r- c- e- t- s-`) : le téléphone contient de vraies données.
 
 ## Publier une modification sur le téléphone
