@@ -33,11 +33,17 @@ const lance = (args, entree, ms) => new Promise(r => {
   p.on('error', () => { clearTimeout(t); r({ absent: true, s: '' }); }); p.on('close', c => { clearTimeout(t); r({ c, s }); });
   p.stdin.end(entree || '');
 });
-const analyse = async (image, texte) => {
-  const a = await lance(['auth', 'status'], '', 30000); if (a.absent) return { err: 'claude' };
-  let co; try { co = JSON.parse(a.s); } catch { }
-  if (!co?.loggedIn) return { err: 'connexion' };
+const ATTENTE = +process.env.RELAIS_ATTENTE || 30000;
+const analyse = async (image, texte, pret) => {
+  // Claude Code pas connecté : la photo attend ici, et part dès que l'utilisateur s'est connecté.
+  let co; for (let dite = false; ; await attend(ATTENTE)) {
+    const a = await lance(['auth', 'status'], '', 30000); if (a.absent) return { err: 'claude' };
+    try { co = JSON.parse(a.s); } catch { co = null; }
+    if (co?.loggedIn) break;
+    if (!dite) { dite = true; dit('Claude Code n\'est pas connecté : la photo attend'); }
+  }
   if (co.authMethod !== 'claude.ai') return { err: 'compte' };
+  pret();
   const r = await lance(['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--model', 'sonnet', '--tools', '', '--safe-mode', '--strict-mcp-config', '--no-session-persistence',
     '--system-prompt', 'Tu estimes la composition nutritionnelle d\'un plat d\'après une photo. Tu réponds seulement par le bloc JSON demandé.'],
     JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } }, { type: 'text', text: texte }] } }) + '\n', 150000);
@@ -65,9 +71,9 @@ const traite = async m => {
   if (enCours.has(d.id)) return;
   if (Object.hasOwn(etat.faits, d.id)) return repond({ id: d.id, txt: etat.faits[d.id].txt });
   if (typeof d.image !== 'string' || typeof d.texte !== 'string') return;
-  enCours.add(d.id); repond({ id: d.id, vu: true });
+  enCours.add(d.id);
   file = file.then(async () => {
-    const t = Date.now(), r = await analyse(d.image, d.texte); dit(`Photo ${d.id} : ${r.err || 'OK'} en ${Math.round((Date.now() - t) / 1000)} s`);
+    const t = Date.now(), r = await analyse(d.image, d.texte, () => repond({ id: d.id, vu: true })); dit(`Photo ${d.id} : ${r.err || 'OK'} en ${Math.round((Date.now() - t) / 1000)} s`);
     if (r.txt) { etat.faits[d.id] = { t: Date.now(), txt: r.txt }; garde(); }
     await repond({ id: d.id, ...r });
   }).catch(e => dit('Erreur : ' + e.message)).finally(() => enCours.delete(d.id));
