@@ -4,7 +4,7 @@ Appli Android en français (tutoiement) : HTML/CSS/JS sans dépendance, affiché
 
 - `app.js` interface et données, `calc.js` calculs, `scan.js` codes-barres, `app.css`, `foods.json` (Ciqual 2020 et USDA).
 - `window.Natif` est le pont Java (`android/src`). Sans lui, la page marche dans un navigateur avec `localStorage`.
-- Photo d'un plat : appel direct à l'API Claude (`Claude.java`, APK 1.4) avec la clé de l'utilisateur, gardée dans un fichier privé du téléphone ; ne jamais la donner aux pages, l'exporter ni la mettre dans le dépôt. Sans clé : partage vers l'appli Claude puis collage. Demande et lecture dans `calc.js` (`demandePlat`, `lirePlat`), modèle dans `DEMANDE` (`app.js`).
+- Photo d'un plat (APK 1.5) : sans clé payante. `Relais.java` chiffre la photo et la dépose sur ntfy.sh ; `relais/relais.js`, lancé avec la session Windows par `relais/installer.ps1`, la fait lire par Claude Code (`claude -p`, compte claude.ai, aucun outil) et renvoie la réponse chiffrée. Le code partagé et l'état sont dans `relais/etat/`, jamais dans le dépôt. Le chiffrement doit rester identique dans les deux fichiers. Demande et lecture dans `calc.js` (`demandePlat`, `lirePlat`). Après une modification de `relais.js`, relancer le relais.
 - Progression : `conseil` dans `calc.js` monte le poids au-delà de 10 répétitions (ou du haut de l'objectif s'il exclut 10).
 - Ne jamais changer les identifiants ni la forme des données (`profil`, `j-<date>`, `p- r- c- e- t- s-`) : le téléphone contient de vraies données.
 

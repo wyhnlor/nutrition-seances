@@ -176,7 +176,7 @@ const vJournal = () => {
     <div class="jour"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="86" fill="none" stroke="var(--band2)" stroke-width="16"/><circle cx="100" cy="100" r="86" fill="none" stroke="var(--acc)" stroke-width="16" stroke-linecap="round" stroke-dasharray="${Math.min(1, kc / T.kcal.t) * tour} ${tour}" transform="rotate(-90 100 100)" ${kc ? '' : 'opacity="0"'}/></svg><div><b>${f(Math.abs(reste), 0)}</b><span>kcal ${reste >= 0 ? 'restantes' : 'en plus'}</span><span class="sm mut">${f(kc, 0)} / ${f(T.kcal.t, 0)}</span></div></div>
     <div class="macros">${barre('Protéines', v[I.prot], T.prot.t, 'g')}${barre('Glucides', v[I.gluc], T.gluc.t, 'g')}${barre('Lipides', v[I.lip], T.lip.t, 'g')}${barre('Fibres', v[I.fibres], T.fibres.t, 'g')}</div></div></div></section>
   ${docs.profil ? '' : '<section class="bloc" style="padding-bottom:16px"><div class="carte row sp"><p>Renseigne ton profil pour avoir des cibles à ta mesure. En attendant, l\'appli prend 2 200 kcal et 70 kg.</p><button class="pri" data-a="profil">Remplir mon profil</button></div></section>'}
-  <section class="bloc"><div class="repas">${REPAS.map(([k, n]) => {
+  ${vAttentes()}<section class="bloc"><div class="repas">${REPAS.map(([k, n]) => {
     const l = j.m[k] || [], kcal = C.somme(l.map(x => ({ x: aliment(x.f)?.x, g: x.g })).filter(x => x.x)).kcal;
     return `<article class="carte"><div class="row sp"><h2>${n}</h2><span class="mut">${f(kcal, 0)} kcal</span></div>
       <ul>${l.map((x, i) => { const a = aliment(x.f); return `<li><button class="li" data-a="ligne:${k}:${i}"><span>${esc(a?.n || x.n || 'Aliment supprimé')}<small>${f(x.g, 1)} g</small></span><span>${a ? f(Math.max(0, a.x[0]) * x.g / 100, 0) : '–'}</span></button></li>`; }).join('')}</ul>
@@ -349,19 +349,19 @@ const scanner = async () => {
   tour();
 };
 
-/* ---------- Photo d'un plat, estimée dans l'appli Claude ---------- */
+/* ---------- Photo d'un plat, estimée par Claude sur le PC (relais) ---------- */
 const PHOTO = !!NATIF?.partager; // à partir de l'APK 1.3
-const AUTO = !!NATIF?.analyser; // à partir de l'APK 1.4 : réponse directe, sans ouvrir l'appli Claude
-let image = null, plat = null, envoi = null; // envoi : numéro de l'analyse attendue
+const AUTO = !!NATIF?.relie; // à partir de l'APK 1.5 : la photo part au PC et la réponse revient toute seule
+let image = null, plat = null, envoi = null; // envoi : photo dont cette fenêtre attend la réponse
 const dlgPhoto = async () => {
-  image = null; envoi = null; const cle = AUTO && NATIF.aCle(), main = `<button ${AUTO ? 'type="button" class="sec" data-a="parclaude"' : 'class="pri"'}>Envoyer à Claude</button>
-  <p class="sm mut">Ton appli Claude s'ouvre avec la photo et le texte : envoie, copie la réponse, puis reviens ici.</p><button type="button" class="${AUTO ? 'sec' : 'pri'}" data-a="coller">Coller la réponse</button>`;
+  if (AUTO && !NATIF.relie()) return dlgRelais();
+  image = null; envoi = null;
   ouvrir(`<form data-f="photo"><h2 id="dlg-t">Photo du plat</h2><div class="viseur"><video id="ph-v" playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video><img id="ph-i" alt="Photo du plat" hidden></div><p id="ph-e" class="sm mut" role="status"></p>
   <div class="row"><button type="button" class="pri" id="ph-p" data-a="prise">Prendre la photo</button><button type="button" class="sec" id="ph-r" data-a="photo" hidden>Refaire</button><button type="button" class="sec" data-a="galerie">Choisir une image</button><input type="file" accept="image/*" id="ph-f" hidden></div>
   <label>Ce que c'est<input id="ph-t" maxlength="300" autocomplete="off" placeholder="Ex. : curry de pois chiches, riz, lait de coco"></label>
   <label>Poids mangé en grammes (si tu le connais)<input id="ph-g" inputmode="decimal" autocomplete="off"></label>
-  ${cle ? '<p id="ph-a" class="sm" role="status"></p><button class="pri" id="ph-ok">Analyser</button>' : AUTO ? `<p class="sm">Pour que la réponse arrive ici toute seule, l'appli a besoin d'une clé Claude, à régler une seule fois.</p><button type="button" class="pri" data-a="cle">Activer l'analyse automatique</button><details><summary>Sans clé, avec l'appli Claude</summary><div style="display:grid;gap:10px;margin-top:10px">${main}</div></details>` : main}
-  <button type="button" class="sec" data-a="fermer">Annuler</button></form>`);
+  ${AUTO ? '<p id="ph-a" class="sm" role="status"></p><button class="pri" id="ph-ok">Analyser</button>' : `<button class="pri">Envoyer à Claude</button><p class="sm mut">Ton appli Claude s'ouvre avec la photo et le texte : envoie, copie la réponse, puis reviens ici.</p><button type="button" class="pri" data-a="coller">Coller la réponse</button>`}
+  <button type="button" class="sec" id="ph-x" data-a="fermer">Annuler</button></form>`);
   const v = $('#ph-v'), dit = t => { const e = $('#ph-e'); if (e) e.textContent = t; };
   let s; try { s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } }); }
   catch { if (v.isConnected && !image) { $('#ph-p').hidden = true; dit('L\'appareil photo ne s\'ouvre pas. Choisis une image à la place.'); } return; }
@@ -374,30 +374,24 @@ const garderImage = (src, w, h) => {
   image = c.toDataURL('image/jpeg', .85); finScan();
   $('#ph-i').src = image; $('#ph-i').hidden = false; $('#ph-v').hidden = $('#ph-p').hidden = true; $('#ph-r').hidden = false; $('#ph-e').textContent = '';
 };
-const dlgCle = () => {
-  const a = NATIF.aCle();
-  ouvrir(`<div><h2 id="dlg-t">Analyse automatique des photos</h2><p>${a ? 'Une clé est enregistrée dans ce téléphone.' : 'L\'appli envoie ta photo à Claude et affiche sa réponse, sans ouvrir de conversation.'} C'est payant à l'usage, environ 1 à 2 centimes par photo, sur un compte séparé de claude.ai.</p>
-  <ol style="margin:0;padding-left:22px;display:grid;gap:8px"><li>Ouvre la page des clés, puis connecte-toi ou crée ton compte.</li><li>Dans « Billing », ajoute un petit crédit et laisse la recharge automatique coupée.</li><li>Crée une clé limitée à un seul espace de travail (« workspace »), sans expiration, puis copie-la.</li><li>Reviens ici et colle-la. Ne l'envoie à personne.</li></ol>
-  <button class="sec" data-a="pagecle">Ouvrir la page des clés</button><button class="pri" data-a="collecle">Coller la clé</button><p id="cle-e" class="sm" role="status"></p>
-  <div class="row"><button class="sec" data-a="fermer">Fermer</button>${a ? '<button class="dang" style="margin-left:auto" data-a="otecle">Retirer la clé</button>' : ''}</div></div>`);
+const dlgRelais = () => {
+  const r = NATIF.relie();
+  ouvrir(`<form data-f="relais"><h2 id="dlg-t">Relier l'appli à ton PC</h2><p>${r ? 'Ce téléphone est relié à ton PC.' : 'Tes photos sont lues par Claude sur ton PC, avec ton compte Claude. Le PC doit être allumé ; sinon la photo attend.'}</p>
+  <label>Code affiché sur le PC<input id="re-c" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH-JKLM-NPQR"></label>
+  <p id="re-e" class="sm" role="status"></p><button class="pri" id="re-ok">Relier</button>
+  <div class="row"><button type="button" class="sec" data-a="fermer">Fermer</button>${r ? '<button type="button" class="dang" style="margin-left:auto" data-a="delier">Ne plus relier</button>' : ''}</div></form>`);
 };
-const DEMANDE = { model: 'claude-sonnet-5-6', max_tokens: 16000, output_config: { effort: 'low' } };
-const erreurClaude = (code, corps) => {
-  const e = corps?.error || {}, m = String(e.message || '');
-  if (code === 0) return 'Pas de réponse. Vérifie ta connexion, puis réessaie.';
-  if (code === 401) return 'Ta clé n\'est plus acceptée. Mets-en une nouvelle dans Profil.';
-  if (code === 402 || /credit balance/i.test(m)) return 'Il n\'y a plus de crédit sur ton compte Claude Console.';
-  if (e.details?.error_code === 'enforced_spend_limit_reached' || /usage limits/i.test(m)) return 'Ta limite de dépense est atteinte sur Claude Console.';
-  if (/workspace/i.test(m)) return 'Cette clé n\'est pas limitée à un espace de travail. Crée-en une autre avec un seul « workspace ».';
-  if (code === 429 || code >= 500) return 'Claude est surchargé. Réessaie dans une minute.';
-  return 'Claude a refusé la demande (' + code + (m ? ' : ' + m.slice(0, 160) : '') + ').';
-};
+const ERR = { claude: 'Claude Code est introuvable sur ton PC.', connexion: 'Claude Code n\'est plus connecté à ton compte sur le PC. Reconnecte-le, puis réessaie.', compte: 'Claude Code utilise un compte payant à l\'usage sur le PC. Je n\'ai rien envoyé.', limite: 'Tu as atteint la limite de ton compte Claude. Réessaie plus tard.', echec: 'Claude n\'a pas pu analyser cette photo.', lecture: 'La réponse de Claude est inutilisable. Réessaie, ou précise ce que c\'est.' };
+const attentes = () => { if (!AUTO) return []; try { return JSON.parse(NATIF.attentes()).map(p => { if (p.txt == null) return p; const l = C.lirePlat(p.txt); return l.err ? { ...p, err: 'lecture' } : { ...p, plat: l }; }); } catch { return []; } };
+const ouEn = p => p.err ? ERR[p.err] || ERR.echec : p.plat ? 'Estimation prête' : p.vu ? 'Claude regarde ta photo…' : p.envoye ? 'Envoyée. En attente de ton PC.' : 'Envoi en cours…';
+const vAttentes = () => { const l = attentes(); return l.length ? `<section class="bloc" style="padding-bottom:16px"><div class="carte"><h2>Photos envoyées</h2><ul>${l.map(p => `<li class="attente"><div><b>${esc(p.plat?.n || p.nom || 'Plat en photo')}</b><p class="sm mut">${dateFr(p.d, { weekday: 'short', day: 'numeric', month: 'short' })}, ${esc((REPAS.find(r => r[0] === p.r) || REPAS[1])[1].toLowerCase())}. ${esc(ouEn(p))}</p></div><div class="row">${p.plat ? `<button class="pri" data-a="voir:${esc(p.id)}">Voir</button>` : p.err && p.err !== 'lecture' ? `<button class="sec" data-a="relancer:${esc(p.id)}">Réessayer</button>` : ''}<button class="sec" data-a="oublier:${esc(p.id)}">Supprimer</button></div></li>`).join('')}</ul></div></section>` : ''; };
 const analyser = () => {
-  envoi = uid(); $('#ph-ok').disabled = true; $('#ph-ok').textContent = 'Analyse en cours…'; $('#ph-a').textContent = 'Claude regarde ta photo. Ça prend quelques secondes.';
-  NATIF.analyser(envoi, JSON.stringify({ ...DEMANDE, messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image.split(',')[1] } }, { type: 'text', text: C.demandePlat($('#ph-t').value.trim(), num($('#ph-g').value), ui.vegan) }] }] }));
+  const id = uid();
+  if (!NATIF.envoyer(JSON.stringify({ id, d: ui.d, r: repasCible || 'dj', nom: $('#ph-t').value.trim(), texte: C.demandePlat($('#ph-t').value.trim(), num($('#ph-g').value), ui.vegan), image: image.split(',')[1] }))) return toast('Trop de photos en attente. Supprimes-en une dans le journal.');
+  envoi = id; $('#ph-ok').hidden = $('#ph-r').hidden = true; $('#ph-x').textContent = 'Continuer sans attendre'; $('#ph-a').textContent = 'Envoi en cours…';
 };
 const dlgPlat = p => {
-  plat = p; const c = repasCible || 'dj';
+  envoi = null; plat = p; const c = repasCible || 'dj';
   ouvrir(`<form data-f="plat"><h2 id="dlg-t">${esc(p.n)}</h2><p class="sm mut">Estimation de Claude d'après ta photo : un ordre de grandeur, pas une mesure.${p.note ? ' ' + esc(p.note) : ''}</p>
   <div class="g2"><label>Repas<select id="pl-r">${REPAS.map(([k, n]) => `<option value="${k}" ${k === c ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label>Quantité mangée (g)<input id="pl-g" inputmode="decimal" value="${String(+p.g.toFixed(1)).replace('.', ',')}" required></label></div>
   <div id="apercu"></div>${pied(null, 'Ajouter')}</form>`);
@@ -472,7 +466,7 @@ const dlgProfil = () => {
   <label>Activité${sel('pf-act', [[1.4, 'Sédentaire, peu de sport'], [1.55, '3 à 4 séances par semaine'], [1.7, '5 à 6 séances par semaine'], [1.9, 'Travail physique et sport quotidien']], p.act || 1.55)}</label>
   <label>Objectif${sel('pf-obj', [[-15, 'Perdre du gras'], [0, 'Maintenir'], [10, 'Prendre du muscle']], p.obj ?? 0)}</label>
   <div class="champs"><label>Protéines (g par kg)<input id="pf-prot" inputmode="decimal" value="${p.prot || 1.6}"></label><label>Calories imposées<input id="pf-kcal" inputmode="numeric" placeholder="calcul auto" value="${p.kcal || ''}"></label></div>
-  <label>Céréales complètes et légumineuses (règle la cible de zinc)${sel('pf-phy', [[600, 'Peu'], [900, 'Chaque jour'], [1200, 'À presque chaque repas']], p.phy || 900)}</label>${pied()}${NATIF ? '<h3>Sauvegarde</h3><p class="sm mut">Tes données sont dans ce téléphone. Exporte-les de temps en temps, et avant de changer d\'appareil.</p><div class="row"><button type="button" class="sec" data-a="exporter">Exporter mes données</button><button type="button" class="sec" data-a="importer">Importer un fichier</button></div>' + (AUTO ? '<h3>Analyse des photos</h3><p class="sm mut">' + (NATIF.aCle() ? 'Automatique, avec ta clé Claude.' : 'Pas encore automatique : il manque une clé Claude.') + '</p><button type="button" class="sec" data-a="cle">Régler la clé</button>' : '') + '<h3>Mises à jour</h3><p class="sm mut">Version ' + esc(NATIF.version()) + '. L\'appli récupère seule les modifications publiées dans ce dépôt GitHub.</p><label>Dépôt (compte/depot)<input id="maj-r" autocapitalize="off" autocomplete="off" spellcheck="false" value="' + esc(NATIF.lireDepot()) + '"></label><button type="button" class="sec" data-a="majver">Enregistrer et vérifier</button>' : ''}</form>`);
+  <label>Céréales complètes et légumineuses (règle la cible de zinc)${sel('pf-phy', [[600, 'Peu'], [900, 'Chaque jour'], [1200, 'À presque chaque repas']], p.phy || 900)}</label>${pied()}${NATIF ? '<h3>Sauvegarde</h3><p class="sm mut">Tes données sont dans ce téléphone. Exporte-les de temps en temps, et avant de changer d\'appareil.</p><div class="row"><button type="button" class="sec" data-a="exporter">Exporter mes données</button><button type="button" class="sec" data-a="importer">Importer un fichier</button></div>' + (AUTO ? '<h3>Analyse des photos</h3><p class="sm mut">' + (NATIF.relie() ? 'Reliée à ton PC.' : 'Pas encore reliée à ton PC.') + '</p><button type="button" class="sec" data-a="relais">Relier à mon PC</button>' : '') + '<h3>Mises à jour</h3><p class="sm mut">Version ' + esc(NATIF.version()) + '. L\'appli récupère seule les modifications publiées dans ce dépôt GitHub.</p><label>Dépôt (compte/depot)<input id="maj-r" autocapitalize="off" autocomplete="off" spellcheck="false" value="' + esc(NATIF.lireDepot()) + '"></label><button type="button" class="sec" data-a="majver">Enregistrer et vérifier</button>' : ''}</form>`);
 };
 
 /* ---------- Séances ---------- */
@@ -615,15 +609,15 @@ window.appli = {
   retour: () => { if (dlg.open) { fermer(); return true; } if (brouillon) { A.quitter(); return true; } const c = ui.tab === 'nutrition' ? 'n' : 's', d = SOUS[ui.tab][0][0]; if (ui[c] !== d) { A.sous(d); return true; } if (ui.tab !== 'nutrition') { A.tab('nutrition'); return true; } return false; },
   message: t => toast(t),
   majPrete: () => { $('#maj').hidden = false; },
-  analyse: (id, code, txt) => {
-    if (id !== envoi || !$('#ph-ok')) return; envoi = null; let r; try { r = JSON.parse(txt); } catch { }
-    const p = code !== 200 ? { err: erreurClaude(code, r) } : r?.stop_reason === 'refusal' ? { err: 'Claude n\'a pas voulu analyser cette photo.' } : C.lirePlat((r?.content || []).filter(b => b.type === 'text').map(b => b.text).join(''));
-    if (!p.err) return dlgPlat(p);
-    const m = code === 200 && r?.stop_reason !== 'refusal' ? 'La réponse de Claude est inutilisable. Réessaie, ou précise ce que c\'est.' : p.err;
-    if ($('#ph-ok')) { $('#ph-a').textContent = m; $('#ph-ok').disabled = false; $('#ph-ok').textContent = 'Réessayer'; }
+  // L'état d'une photo envoyée a changé
+  relais: () => {
+    const p = envoi && $('#ph-a') && attentes().find(x => x.id === envoi);
+    if (!p) { if (!dlg.open && ui.tab === 'nutrition' && ui.n === 'journal') rafraichir(); return; }
+    if (p.plat) return dlgPlat({ ...p.plat, id: p.id });
+    $('#ph-a').textContent = ouEn(p) + (p.err || p.vu ? '' : ' S\'il est éteint, tu peux fermer : la photo attendra.');
+    if (p.err) { NATIF.oublier(p.id); envoi = null; $('#ph-ok').hidden = $('#ph-r').hidden = false; $('#ph-ok').textContent = 'Réessayer'; $('#ph-x').textContent = 'Annuler'; }
   },
-  // Résultat de la clé collée : 200 acceptée, -1 ce n'est pas une clé, sinon code d'erreur
-  cle: (code, txt) => { let r; try { r = JSON.parse(txt); } catch { } if (!$('#cle-e')) return; if (code === 200) { toast('Clé enregistrée : l\'analyse est automatique.'); repasCible && ui.tab === 'nutrition' ? dlgPhoto() : dlgCle(); } else $('#cle-e').textContent = code === -1 ? 'Je n\'ai pas trouvé de clé dans ce que tu as copié. Elle commence par « sk-ant- ».' : code === 401 ? 'Claude ne reconnaît pas cette clé. Copie-la en entier.' : erreurClaude(code, r); },
+  relie: r => { if (!$('#re-ok')) return; if (r === 1) { toast('Téléphone relié à ton PC'); return repasCible && ui.tab === 'nutrition' ? dlgPhoto() : fermer(); } $('#re-ok').disabled = false; $('#re-e').textContent = r === -1 ? 'Ce code n\'est pas complet : 16 lettres et chiffres.' : r === 0 ? 'Ton PC ne répond pas. Vérifie le code, et que le PC est allumé.' : 'Pas de connexion à Internet.'; },
   colle: t => { if (!$('#ph-t')) return; const p = C.lirePlat(t); p.err ? toast(p.err) : dlgPlat(p); },
   recu: txt => {
     let d; try { d = JSON.parse(txt); } catch { }
@@ -647,8 +641,9 @@ const A = {
   supp: id => dlgSupp(id ? docs[id] : null), preset: i => { const [n, v, sem] = PRESETS[i]; dlgSupp({ n, v, sem }); }, supplus: () => $('#su-l').insertAdjacentHTML('beforeend', ligneSupp()),
   suppr: id => { put(id, { ...docs[id], fin: auj() }); fermer(); },
   produit: id => dlgProduit(id ? docs[id] : null), base: id => { baseProd = id || null; $('#pr-br').innerHTML = ''; $('#pr-b').value = ''; montrerBase(); }, supprprod: id => { put(id, { ...docs[id], off: true }); fermer(); },
-  photo: dlgPhoto, prise: () => { const v = $('#ph-v'); v.videoWidth ? garderImage(v, v.videoWidth, v.videoHeight) : toast('L\'image arrive, réessaie dans un instant.'); }, galerie: () => $('#ph-f').click(), coller: () => NATIF.coller(), parclaude: () => versClaude(),
-  cle: dlgCle, pagecle: () => NATIF.pageCle(), collecle: () => { $('#cle-e').textContent = 'Vérification…'; NATIF.collerCle(); }, otecle: () => { NATIF.oterCle(); toast('Clé retirée de ce téléphone.'); dlgCle(); },
+  photo: dlgPhoto, prise: () => { const v = $('#ph-v'); v.videoWidth ? garderImage(v, v.videoWidth, v.videoHeight) : toast('L\'image arrive, réessaie dans un instant.'); }, galerie: () => $('#ph-f').click(), coller: () => NATIF.coller(),
+  relais: () => { repasCible = null; dlgRelais(); }, delier: () => { NATIF.delier(); toast('Téléphone détaché du PC'); fermer(); },
+  voir: id => { const p = attentes().find(x => x.id === id); if (!p?.plat) return; ui.d = p.d; repasCible = p.r; dlgPlat({ ...p.plat, id }); }, relancer: id => { NATIF.relancer(id); rendre(); }, oublier: id => { NATIF.oublier(id); rendre(); },
   scan: scanner, lampe: async () => { const b = $('#sc-l'), on = b.getAttribute('aria-pressed') !== 'true'; try { await flux.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }); b.setAttribute('aria-pressed', on); b.textContent = on ? 'Éteindre' : 'Lampe'; } catch { toast('La lampe ne répond pas.'); } }, magasin, ean: parEan, neufean: e => dlgProduit({ n: '', o: {}, ean: e }), majok: () => { sauver(true); NATIF.appliquer(); }, majver: () => { const r = $('#maj-r').value.trim(); if (!NATIF.depot(r)) return toast('Écris-le sous la forme compte/depot.'); toast(r ? 'Recherche de mise à jour…' : 'Mises à jour coupées'); },
   libre: () => nouvelle('Séance du ' + dateFr(auj(), { weekday: 'long' }), []), lancer: id => { const t = docs[id]; nouvelle(t.n, t.x.map(x => ({ e: x.e, r: x.r, sets: Array.from({ length: Math.max(1, +x.s || 1) }, () => ({})) })), id); },
   reprendre: id => { brouillon = clone(docs[id]); rendre(); scrollTo(0, 0); }, quitter: () => { sauver(true); brouillon = null; rendre(); },
@@ -673,12 +668,13 @@ const A = {
   repos30: () => { finRepos += 30000; }, reposfin: () => { clearInterval(tRepos); $('#repos').hidden = true; }
 };
 const F = {
-  photo: () => { if (!AUTO) return versClaude(); if (!$('#ph-ok')) return dlgCle(); if (!image) return toast('Prends d\'abord une photo.'); if (!envoi) analyser(); },
+  relais: () => { $('#re-ok').disabled = true; $('#re-e').textContent = 'Je cherche ton PC…'; NATIF.relier($('#re-c').value); },
+  photo: () => { if (!AUTO) return versClaude(); if (!image) return toast('Prends d\'abord une photo.'); if (!envoi) analyser(); },
   plat: () => {
     const g = num($('#pl-g').value), k = $('#pl-r').value, id = 'p-' + uid(); if (!(g > 0)) return toast('Indique une quantité.');
     // Gardé hors de « Mes produits » : il ne sert qu'à cette ligne du journal
     if (!put(id, { k: 'p', id, n: plat.n, o: {}, x: plat.x, base: null, por: plat.g, off: true, ia: true })) return;
-    majJour(m => { (m[k] ||= []).push({ f: id, g, n: plat.n }); }); fermer(); toast('Ajouté');
+    if (!majJour(m => { (m[k] ||= []).push({ f: id, g, n: plat.n }); })) return; if (plat.id) NATIF.oublier(plat.id); fermer(); toast('Ajouté');
   },
   scan: () => { const c = $('#sc-n').value.replace(/\D/g, ''), e = c.length === 12 ? '0' + c : c; if (![8, 13].includes(e.length) || !window.Scan.cle(e)) return toast('Ce numéro n\'est pas un code-barres valide.'); parEan(e); },
   qte: (id, k, i) => { const g = num($('#qte').value); if (!(g > 0)) return toast('Indique une quantité.'); const l = { f: id, g, n: aliment(id).n }; if (!majJour(m => { m[k] ||= []; i === '' ? m[k].push(l) : m[k][i] = l; })) return; if (i === '') { toast('Ajouté'); dlgAjout(k); } else fermer(); },

@@ -1,6 +1,7 @@
 # La clé de signature ne doit jamais être publiée
 android/cle/
 android/build/
+relais/etat/
 *.apk
 *.p12
 mot-de-passe.txt

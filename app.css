@@ -86,3 +86,4 @@ footer{border-top:1px solid var(--line);color:var(--mut);font-size:14px;padding-
 details.n summary{grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}details.n .jauge{grid-column:1/-1;grid-row:2}
 .vb{grid-template-columns:96px minmax(0,1fr) 62px;gap:8px}.vb.s span{padding-left:8px}.set{gap:6px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.attente{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;padding:10px 0}

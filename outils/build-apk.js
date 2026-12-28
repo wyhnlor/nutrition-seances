@@ -14,7 +14,7 @@ fs.copyFileSync(path.join(R, 'version.json'), path.join(B, 'assets', 'version.js
 fs.cpSync(path.join(A, 'res'), path.join(B, 'res'), { recursive: true });
 let manifeste = fs.readFileSync(path.join(A, 'AndroidManifest.xml'), 'utf8');
 if (essai) {
-  const v = path.join(B, 'res/values/valeurs.xml'); fs.writeFileSync(v, fs.readFileSync(v, 'utf8').replace('https://raw.githubusercontent.com/', 'http://10.0.2.2:8124/').replace('https://api.anthropic.com/', 'http://10.0.2.2:8125/').replace('"essai">false', '"essai">true'));
+  const v = path.join(B, 'res/values/valeurs.xml'); fs.writeFileSync(v, fs.readFileSync(v, 'utf8').replace('https://raw.githubusercontent.com/', 'http://10.0.2.2:8124/').replace('"essai">false', '"essai">true'));
   manifeste = manifeste.replace('<application ', '<application android:usesCleartextTraffic="true" ');
 }
 fs.writeFileSync(path.join(B, 'AndroidManifest.xml'), manifeste);
@@ -22,7 +22,7 @@ fs.writeFileSync(path.join(B, 'AndroidManifest.xml'), manifeste);
 const res = path.join(B, 'res.zip'), brut = path.join(B, 'brut.apk'), aligne = path.join(B, 'aligne.apk');
 run(path.join(BT, 'aapt2.exe'), ['compile', '--dir', path.join(B, 'res'), '-o', res]);
 run(path.join(BT, 'aapt2.exe'), ['link', '-o', brut, '-I', JAR, '--manifest', path.join(B, 'AndroidManifest.xml'), '--java', path.join(B, 'gen'), '-A', path.join(B, 'assets'), res]);
-run(path.join(J, 'javac.exe'), ['-encoding', 'UTF-8', '-source', '11', '-target', '11', '-Xlint:-options', '-Xlint:-deprecation', '-classpath', JAR, '-d', path.join(B, 'classes'), ...['Principale', 'MiseAJour', 'PhotoPartagee', 'Claude'].map(c => path.join(A, 'src/fr/nutritionseances', c + '.java')), path.join(B, 'gen/fr/nutritionseances/R.java')]);
+run(path.join(J, 'javac.exe'), ['-encoding', 'UTF-8', '-source', '11', '-target', '11', '-Xlint:-options', '-Xlint:-deprecation', '-classpath', JAR, '-d', path.join(B, 'classes'), ...['Principale', 'MiseAJour', 'PhotoPartagee', 'Relais'].map(c => path.join(A, 'src/fr/nutritionseances', c + '.java')), path.join(B, 'gen/fr/nutritionseances/R.java')]);
 const classes = fs.readdirSync(path.join(B, 'classes/fr/nutritionseances')).map(f => path.join(B, 'classes/fr/nutritionseances', f));
 run(path.join(J, 'java.exe'), ['-cp', path.join(BT, 'lib/d8.jar'), 'com.android.tools.r8.D8', '--release', '--min-api', '26', '--lib', JAR, '--output', path.join(B, 'dex'), ...classes]);
 run(path.join(J, 'jar.exe'), ['uf', brut, '-C', path.join(B, 'dex'), 'classes.dex']);

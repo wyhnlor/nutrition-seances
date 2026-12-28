@@ -28,7 +28,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 
-/** Affiche l'appli (dossier assets) et garde ses données dans un fichier privé. Réseau : Open Food Facts, mises à jour, et Claude si une clé est donnée. */
+/** Affiche l'appli (dossier assets) et garde ses données dans un fichier privé. Réseau : Open Food Facts, mises à jour, et photos chiffrées vers le PC (Relais). */
 public class Principale extends Activity {
   private static final String HOTE = "appli.nutrition.invalid";
   private static final int EXPORT = 1, IMPORT = 2, CAMERA = 3, GALERIE = 4;
@@ -37,14 +37,14 @@ public class Principale extends Activity {
   private String aExporter;
   private ValueCallback<Uri[]> imageDemandee;
   private MiseAJour maj;
-  private Claude claude;
+  private Relais relais;
   private PermissionRequest demandeCamera;
   private long derniereVerif;
 
   @Override protected void onCreate(Bundle etat) {
     super.onCreate(etat);
     maj = new MiseAJour(this);
-    claude = new Claude(this);
+    relais = new Relais(this, () -> runOnUiThread(() -> { if (!isDestroyed()) vue.evaluateJavascript("window.appli && window.appli.relais && window.appli.relais()", null); }));
     maj.choisir();
     WebView.setWebContentsDebuggingEnabled(getResources().getBoolean(R.bool.essai));
     vue = new WebView(this);
@@ -100,8 +100,11 @@ public class Principale extends Activity {
 
   @Override protected void onResume() {
     super.onResume();
+    relais.visible(true);
     if (System.currentTimeMillis() - derniereVerif > 5 * 60000) verifier(false);
   }
+
+  @Override protected void onPause() { relais.visible(false); super.onPause(); }
 
   private void verifier(boolean dire) {
     derniereVerif = System.currentTimeMillis();
@@ -199,31 +202,15 @@ public class Principale extends Activity {
       return t == null ? "" : t.length() > 20000 ? t.toString().substring(0, 20000) : t.toString();
     }
 
-    @JavascriptInterface public boolean aCle() { return claude.aCle(); }
-    @JavascriptInterface public void oterCle() { claude.oter(); }
-    @JavascriptInterface public void pageCle() {
-      runOnUiThread(() -> { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://platform.claude.com/keys/api-keys"))); } catch (ActivityNotFoundException e) { message("Ouvre platform.claude.com dans ton navigateur."); } });
+    @JavascriptInterface public boolean relie() { return relais.relie(); }
+    @JavascriptInterface public void delier() { relais.delier(); }
+    @JavascriptInterface public void relier(String code) {
+      new Thread(() -> { int r = relais.relier(code); runOnUiThread(() -> { if (!isDestroyed()) vue.evaluateJavascript("window.appli.relie(" + r + ")", null); }); }).start();
     }
-    /** La clé passe du presse-papiers au fichier privé sans traverser la page, puis elle est effacée du presse-papiers. */
-    @JavascriptInterface public void collerCle() {
-      runOnUiThread(() -> {
-        String t = copie();
-        new Thread(() -> {
-          Claude.Reponse r = claude.garder(t);
-          runOnUiThread(() -> {
-            if (isDestroyed()) return;
-            if (r.code == 200) { if (android.os.Build.VERSION.SDK_INT >= 28) presse().clearPrimaryClip(); else presse().setPrimaryClip(ClipData.newPlainText("", "")); }
-            vue.evaluateJavascript("window.appli.cle(" + r.code + "," + JSONObject.quote(r.texte) + ")", null);
-          });
-        }).start();
-      });
-    }
-    @JavascriptInterface public void analyser(String id, String corps) {
-      new Thread(() -> {
-        Claude.Reponse r = claude.analyser(corps);
-        runOnUiThread(() -> { if (!isDestroyed()) vue.evaluateJavascript("window.appli.analyse(" + JSONObject.quote(id) + "," + r.code + "," + JSONObject.quote(r.texte) + ")", null); });
-      }).start();
-    }
+    @JavascriptInterface public boolean envoyer(String photo) { return relais.envoyer(photo); }
+    @JavascriptInterface public String attentes() { return relais.attentes(); }
+    @JavascriptInterface public void oublier(String id) { relais.oublier(id); }
+    @JavascriptInterface public void relancer(String id) { relais.relancer(id); }
     private ClipboardManager presse() { return (ClipboardManager) getSystemService(CLIPBOARD_SERVICE); }
 
     @JavascriptInterface public void importer() {
