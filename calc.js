@@ -140,6 +140,18 @@
     });
   };
 
+  // Série qu'on vient de faire -> objectif de la suivante : {kg, r, sens (1 monte, -1 baisse, 0 garde)}. kgV : poids déjà écrit pour cette série.
+  const suivant = (fait, ex, obj, pc, kgV) => {
+    const r = +fait.r, kg = +fait.kg || 0, s = seuil(obj), n = (String(obj || '').match(/\d+/g) || []).map(Number), c = x => charge({ kg: x }, ex.type, pc);
+    if (ex.type === 's') return { kg: 0, r: Math.max(r, n[0] || 0), sens: 0 };
+    const bas = n.length > 1 ? Math.min(n[0], s) : n.length ? Math.max(1, Math.round(n[0] * .8)) : 0, est = k => Math.floor(30 * (rm(c(kg), r) / c(k) - 1) + 1e-9), p = palier(kg, ex);
+    if (+kgV > 0 && +kgV !== kg && c(kg) > 0) return { kg: +kgV, r: Math.min(30, Math.max(1, est(+kgV))), sens: Math.sign(kgV - kg), ecrit: true };
+    if (kg <= 0) return { kg: 0, r: Math.max(r, bas), sens: 0 };
+    if (r > s) { const nv = +(kg + p * (r >= s + 5 ? 2 : 1)).toFixed(2); return { kg: nv, r: Math.max(Math.min(5, s), Math.min(s, est(nv))), sens: 1 }; }
+    if (r < bas) { let nv = +(kg - p).toFixed(2); for (let i = 0; i < 3 && nv - p > 0 && est(nv) < bas; i++) nv = +(nv - p).toFixed(2); if (nv > 0) return { kg: nv, r: Math.min(s, Math.max(bas, est(nv))), sens: -1 }; }
+    return { kg, r: Math.max(r, bas), sens: 0 };
+  };
+
   // ---- Plat estimé par Claude à partir d'une photo ----
   const PLAT = NUT.filter(n => !['sel', 'agm', 'agp'].includes(n.k));
   const demandePlat = (texte, g, vegan) => `Estime ce que contient le plat de la photo, pour mon carnet de nutrition.
@@ -205,5 +217,5 @@ Dans "v", mets les quantités pour TOUTE la portion mangée (pas pour 100 g), en
     X('crunch', 'Crunch poulie', 'Abdos'), X('releve', 'Relevé de jambes', 'Abdos', '', 'pc'), X('gainage', 'Gainage', 'Abdos', '', 's')
   ];
 
-  root.Calc = { NUT, IX, SUIVI, kcalCible, cibles, somme, bilan, etat, apportSupp, b12Equiv, iso, jour, plus, lundi, charge, rm, faites, histo, verdict, seuil, palier, conseil, demandePlat, lirePlat, volume, MUSCLES, EXOS };
+  root.Calc = { NUT, IX, SUIVI, kcalCible, cibles, somme, bilan, etat, apportSupp, b12Equiv, iso, jour, plus, lundi, charge, rm, faites, histo, verdict, seuil, palier, conseil, suivant, demandePlat, lirePlat, volume, MUSCLES, EXOS };
 })(typeof module === 'undefined' ? window : module.exports);

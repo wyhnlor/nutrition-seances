@@ -6,6 +6,8 @@ Appli Android en français (tutoiement) : HTML/CSS/JS sans dépendance, affiché
 - `window.Natif` est le pont Java (`android/src`). Sans lui, la page marche dans un navigateur avec `localStorage`.
 - Photo d'un plat (APK 1.5) : sans clé payante. `Relais.java` chiffre la photo et la dépose sur ntfy.sh ; `relais/relais.js`, lancé avec la session Windows par `relais/installer.ps1`, la fait lire par Claude Code (`claude -p`, compte claude.ai, aucun outil) et renvoie la réponse chiffrée. Le code partagé et l'état sont dans `relais/etat/`, jamais dans le dépôt. Le chiffrement doit rester identique dans les deux fichiers. Demande et lecture dans `calc.js` (`demandePlat`, `lirePlat`). Après une modification de `relais.js`, relancer le relais.
 - Progression : `conseil` dans `calc.js` monte le poids au-delà de 10 répétitions (ou du haut de l'objectif s'il exclut 10).
+- Objectif en direct : `suivant` dans `calc.js` donne la série suivante d'après celle qu'on vient de cocher (`cibleDe`, `majCibles` dans `app.js`) ; `profil.dyn === false` le coupe.
+- Repos : `Minuteur.java` (APK 1.6) sonne même appli fermée ; réglages `profil.repos` (secondes) et `profil.rm` (`appli`, `tel`, `non`).
 - Ne jamais changer les identifiants ni la forme des données (`profil`, `j-<date>`, `p- r- c- e- t- s-`) : le téléphone contient de vraies données.
 
 ## Publier une modification sur le téléphone

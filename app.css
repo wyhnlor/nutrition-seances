@@ -87,3 +87,4 @@ details.n summary{grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}details.
 .vb{grid-template-columns:96px minmax(0,1fr) 62px;gap:8px}.vb.s span{padding-left:8px}.set{gap:6px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .attente{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;padding:10px 0}
+.coche{display:flex!important;flex-direction:row;align-items:center;gap:12px}.coche input{width:24px;height:24px;min-height:0;flex:none;accent-color:var(--acc)}

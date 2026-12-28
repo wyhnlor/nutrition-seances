@@ -175,7 +175,7 @@ const vJournal = () => {
     <div class="row date"><button class="ico" data-a="date:-1" aria-label="Jour précédent">‹</button><b>${lbl}</b><button class="ico" data-a="date:1" aria-label="Jour suivant">›</button>${ui.d !== auj() ? '<button class="sec" data-a="date:0">Aujourd\'hui</button>' : ''}</div>
     <div class="jour"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="86" fill="none" stroke="var(--band2)" stroke-width="16"/><circle cx="100" cy="100" r="86" fill="none" stroke="var(--acc)" stroke-width="16" stroke-linecap="round" stroke-dasharray="${Math.min(1, kc / T.kcal.t) * tour} ${tour}" transform="rotate(-90 100 100)" ${kc ? '' : 'opacity="0"'}/></svg><div><b>${f(Math.abs(reste), 0)}</b><span>kcal ${reste >= 0 ? 'restantes' : 'en plus'}</span><span class="sm mut">${f(kc, 0)} / ${f(T.kcal.t, 0)}</span></div></div>
     <div class="macros">${barre('Protéines', v[I.prot], T.prot.t, 'g')}${barre('Glucides', v[I.gluc], T.gluc.t, 'g')}${barre('Lipides', v[I.lip], T.lip.t, 'g')}${barre('Fibres', v[I.fibres], T.fibres.t, 'g')}</div></div></div></section>
-  ${docs.profil ? '' : '<section class="bloc" style="padding-bottom:16px"><div class="carte row sp"><p>Renseigne ton profil pour avoir des cibles à ta mesure. En attendant, l\'appli prend 2 200 kcal et 70 kg.</p><button class="pri" data-a="profil">Remplir mon profil</button></div></section>'}
+  ${docs.profil && 'sexe' in docs.profil ? '' : '<section class="bloc" style="padding-bottom:16px"><div class="carte row sp"><p>Renseigne ton profil pour avoir des cibles à ta mesure. En attendant, l\'appli prend 2 200 kcal et 70 kg.</p><button class="pri" data-a="profil">Remplir mon profil</button></div></section>'}
   ${vAttentes()}<section class="bloc"><div class="repas">${REPAS.map(([k, n]) => {
     const l = j.m[k] || [], kcal = C.somme(l.map(x => ({ x: aliment(x.f)?.x, g: x.g })).filter(x => x.x)).kcal;
     return `<article class="carte"><div class="row sp"><h2>${n}</h2><span class="mut">${f(kcal, 0)} kcal</span></div>
@@ -481,7 +481,7 @@ const vSeances = () => {
   return `<section class="band"><div class="in" style="padding-top:20px"><h1>${on ? 'Séance en cours' : 'Prêt pour ta séance ?'}</h1><div class="row" style="margin-top:16px">${on ? `<button class="pri" style="background:var(--acc);color:#1d0d02" data-a="reprendre:${on.id}">Reprendre « ${esc(on.n)} »</button>` : ''}<button class="${on ? 'sec' : 'pri'}" ${on ? '' : 'style="background:var(--acc);color:#1d0d02"'} data-a="libre">Séance libre</button>${t.map(p => `<button class="sec" data-a="lancer:${p.id}">${esc(p.n)}</button>`).join('')}</div></div></section>
   <section class="bloc"><div class="row sp"><h2>Mes programmes</h2><button class="sec" data-a="prog:">Nouveau programme</button></div>
   ${t.length ? `<div class="g2" style="margin-top:14px">${t.map(p => `<article class="carte"><div class="row sp"><h3>${esc(p.n)}</h3><button class="sec" data-a="prog:${p.id}">Modifier</button></div><p class="mut sm" style="margin-top:6px">${p.x.map(x => `${esc(exo(x.e)?.n || '?')} ${x.s} × ${esc(x.r || '–')}`).join(' · ')}</p></article>`).join('')}</div>` : '<p class="mut" style="margin-top:8px">Un programme, c\'est ta séance type (Push, Jambes…) avec ses exercices et leur nombre de séries. Tu la lances ensuite en un geste.</p>'}</section>
-  <section class="bloc"><h2>Historique</h2>${fin.length ? `<ul class="liste">${fin.slice(0, 60).map(s => `<li><button class="li" data-a="reprendre:${s.id}"><span>${esc(s.n)}<small>${dateFr(s.d)} · ${s.x.map(x => esc(exo(x.e)?.n || '?')).slice(0, 4).join(', ')}${s.x.length > 4 ? '…' : ''}</small></span><span>${nbSets(s)} série${nbSets(s) > 1 ? 's' : ''}<small>${f(tonnage(s), 0)} kg</small></span></button></li>`).join('')}</ul>` : '<p class="mut" style="margin-top:8px">Tes séances terminées apparaîtront ici.</p>'}</section>`;
+  <section class="bloc"><h2>Historique</h2>${fin.length ? `<p class="mut" style="margin-top:8px">Touche une séance pour la corriger : titre, exercices, répétitions.</p><ul class="liste">${fin.slice(0, 60).map(s => `<li><button class="li" data-a="reprendre:${s.id}"><span>${esc(s.n)}<small>${dateFr(s.d)} · ${s.x.map(x => esc(exo(x.e)?.n || '?')).slice(0, 4).join(', ')}${s.x.length > 4 ? '…' : ''}</small></span><span>${nbSets(s)} série${nbSets(s) > 1 ? 's' : ''}<small>${f(tonnage(s), 0)} kg</small></span></button></li>`).join('')}</ul>` : '<p class="mut" style="margin-top:8px">Tes séances terminées apparaîtront ici.</p>'}</section>`;
 };
 const precedente = (eid, s) => seances().find(o => !o.on && o.id !== s.id && o.d <= s.d && o.x.some(l => l.e === eid && C.faites(l.sets).length));
 const setsPrec = (eid, s) => { const p = precedente(eid, s); return p ? p.x.filter(l => l.e === eid).flatMap(l => C.faites(l.sets)) : []; };
@@ -492,17 +492,31 @@ const phraseConseil = (c, e, obj) => {
   if (h.length) return `<p class="monte"><b>↑ Augmente le poids : ${[...new Set(h.map(x => (e.type === 'pc' ? '+' : '') + f(x.kg, 2) + ' kg'))].join(' puis ')}</b>${h.length < c.length ? `, série${h.length > 1 ? 's' : ''} ${c.flatMap((x, i) => x.haut ? [i + 1] : []).join(', ')}` : ''}. Tu as dépassé ${s} répétitions la dernière fois.</p>`;
   return `<p class="sm mut" style="margin-top:6px">${e.type === 's' ? 'Vise 5 secondes de plus par série.' : c.some(x => x.kg > 0) ? `Garde le même poids et vise une répétition de plus. Au-dessus de ${s}, tu augmentes.` : 'Vise une répétition de plus par série.'}</p>`;
 };
+const reglage = o => put('profil', { ...clone(profil()), k: 'profil', ...o }), direct = s => !!s.on && profil().dyn !== false;
+const derniere = (l, j) => { while (--j >= 0) if (l.sets[j].ok && +l.sets[j].r > 0) return j; return -1; };
+// Objectif d'une série : d'après la série qu'on vient de finir si « Objectif en direct » est actif, sinon d'après la dernière séance
+const cibleDe = (l, s, j, cs) => { const a = cs[Math.min(j, cs.length - 1)], k = direct(s) ? derniere(l, j) : -1; if (k < 0 || cs[k]?.ech) return a; const n = C.suivant(l.sets[k], exo(l.e) || { n: '', type: 'kg', m1: [] }, l.r, s.pc, l.sets[j].kg); return { ...n, haut: n.sens > 0, de: l.sets[k] }; };
+const phraseDe = (l, s, e, cs) => {
+  const k = direct(s) ? derniere(l, l.sets.length) : -1; if (k < 0) return phraseConseil(cs, e, l.r);
+  const j = l.sets.findIndex((q, i) => i > k && !q.ok); if (j < 0) return '<p class="sm mut" style="margin-top:6px">Toutes tes séries sont faites.</p>';
+  const c = cibleDe(l, s, j, cs); if (!c) return ''; const r = +c.de?.r;
+  return `<p class="monte"><b>${c.haut ? '↑ ' : c.sens < 0 ? '↓ ' : ''}Série ${j + 1} : ${e.type === 'kg' && !c.kg ? c.r + ' rép.' : txtSet(c, e.type).replace(' × ', ' kg × ')}</b>. ${!c.de ? 'Tu finis ton échauffement.' : c.ecrit ? 'Calculé pour le poids que tu as écrit.' : c.sens > 0 ? `Tu viens d'en faire ${r} : monte le poids.` : c.sens < 0 ? `Tu viens d'en faire ${r}, sous ton objectif : baisse un peu.` : 'Garde le même poids.'}</p>`;
+};
+// Met à jour les objectifs d'un exercice sans redessiner la page (le clavier reste ouvert)
+const majCibles = i => { const l = brouillon.x[i], cs = conseils(l, brouillon), e = exo(l.e); if (!e) return; const p = $(`[data-ph="${i}"]`); if (p) p.innerHTML = phraseDe(l, brouillon, e, cs);
+  l.sets.forEach((_, j) => { const a = cibleDe(l, brouillon, j, cs), kg = $(`#kg-${i}-${j}`), r = $(`#r-${i}-${j}`); if (r) r.placeholder = a ? a.r : ''; if (kg) { kg.placeholder = a && +a.kg ? f(+a.kg, 2) : e.type === 'pc' ? '0' : ''; kg.classList.toggle('haut', !!a?.haut); } }); };
+const minSec = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 const txtSet = (q, type) => type === 's' ? f(+q.r, 0) + ' s' : type === 'pc' ? `${+q.kg ? '+' + f(+q.kg, 2) + ' × ' : ''}${q.r} rép.` : `${f(+q.kg || 0, 2)} × ${q.r}`;
 const vSeance = () => {
   const s = brouillon;
   return `<section class="bloc"><div class="row sp"><button class="sec" data-a="quitter">‹ Retour</button>${s.on ? '<button class="pri" data-a="finir">Terminer la séance</button>' : '<span class="mut">Modifications enregistrées au fil de la saisie</span>'}</div>
-  <div class="g2" style="margin-top:16px"><label>Nom<input id="se-n" data-i="n" value="${esc(s.n)}"></label><label>Date<input id="se-d" data-i="d" type="date" value="${s.d}"></label></div>
+  <div class="g2" style="margin-top:16px"><label>Titre de la séance<input id="se-n" data-i="n" value="${esc(s.n)}"></label><label>Date<input id="se-d" data-i="d" type="date" value="${s.d}"></label></div>${s.on ? `<div class="chips" style="margin-top:14px"><button data-a="dyn" aria-pressed="${profil().dyn !== false}">Objectif en direct</button><button data-a="reglerepos">Repos : ${profil().rm === 'non' ? 'aucun' : minSec(dureeRepos())}</button></div>` : ''}
   ${s.x.map((l, i) => {
     const e = exo(l.e) || { n: 'Exercice supprimé', type: 'kg', m1: [] }, p = setsPrec(l.e, s), d = precedente(l.e, s), sec = e.type === 's', cs = conseils(l, s);
     return `<article class="exo"><div class="row sp"><div><h3>${esc(e.n)}</h3><p class="sm mut">${e.m1.join(', ')}${l.r ? ' · objectif ' + esc(l.r) + (sec ? ' s' : ' rép.') : ''}${d ? ' · dernière fois le ' + court(d.d) : ''}</p></div>
-    <div class="row" style="gap:2px"><button class="ico" data-a="xhaut:${i}" aria-label="Monter" ${i ? '' : 'disabled style="opacity:.3"'}>↑</button><button class="sec" data-a="xchange:${i}">Changer</button><button class="ico" data-a="xoter:${i}" aria-label="Retirer l'exercice">✕</button></div></div>${phraseConseil(cs, e, l.r)}
+    <div class="row" style="gap:2px"><button class="ico" data-a="xhaut:${i}" aria-label="Monter" ${i ? '' : 'disabled style="opacity:.3"'}>↑</button><button class="sec" data-a="xmodif:${i}">Modifier</button><button class="ico" data-a="xoter:${i}" aria-label="Retirer l'exercice">✕</button></div></div><div data-ph="${i}">${phraseDe(l, s, e, cs)}</div>
     <div class="sets"><div class="set ${sec ? 'pc0' : ''}"><span class="tete">N°</span><span class="tete">Avant</span>${sec ? '' : `<span class="tete">${e.type === 'pc' ? 'Lest kg' : 'Kg'}</span>`}<span class="tete">${sec ? 'Secondes' : 'Rép.'}</span><span class="tete">Fait</span><span></span></div>
-    ${l.sets.map((q, j) => { const a = cs[Math.min(j, cs.length - 1)]; return `<div class="set ${sec ? 'pc0' : ''} ${q.ok ? 'fait' : ''}" data-s="${i}:${j}"><span class="tete">${j + 1}</span><span class="tete">${p[j] ? txtSet(p[j], e.type) : '–'}</span>${sec ? '' : `<input id="kg-${i}-${j}" data-c="kg" ${a?.haut ? 'class="haut"' : ''} inputmode="decimal" aria-label="Poids série ${j + 1}" placeholder="${a && +a.kg ? f(+a.kg, 2) : e.type === 'pc' ? '0' : ''}" value="${q.kg ?? ''}">`}<input id="r-${i}-${j}" data-c="r" inputmode="numeric" aria-label="Répétitions série ${j + 1}" placeholder="${a ? a.r : ''}" value="${q.r ?? ''}"><button class="chk" data-a="chk:${i}:${j}" aria-label="Série ${j + 1} faite" aria-pressed="${!!q.ok}">✓</button><button class="x" data-a="soter:${i}:${j}" aria-label="Supprimer la série ${j + 1}">✕</button></div>`; }).join('')}</div>
+    ${l.sets.map((q, j) => { const a = cibleDe(l, s, j, cs); return `<div class="set ${sec ? 'pc0' : ''} ${q.ok ? 'fait' : ''}" data-s="${i}:${j}"><span class="tete">${j + 1}</span><span class="tete">${p[j] ? txtSet(p[j], e.type) : '–'}</span>${sec ? '' : `<input id="kg-${i}-${j}" data-c="kg" ${a?.haut ? 'class="haut"' : ''} inputmode="decimal" aria-label="Poids série ${j + 1}" placeholder="${a && +a.kg ? f(+a.kg, 2) : e.type === 'pc' ? '0' : ''}" value="${q.kg ?? ''}">`}<input id="r-${i}-${j}" data-c="r" inputmode="numeric" aria-label="Répétitions série ${j + 1}" placeholder="${a ? a.r : ''}" value="${q.r ?? ''}"><button class="chk" data-a="chk:${i}:${j}" aria-label="Série ${j + 1} faite" aria-pressed="${!!q.ok}">✓</button><button class="x" data-a="soter:${i}:${j}" aria-label="Supprimer la série ${j + 1}">✕</button></div>`; }).join('')}</div>
     <button class="sec" style="margin-top:10px" data-a="splus:${i}">Ajouter une série</button></article>`;
   }).join('')}
   <div class="row" style="margin-top:18px"><button class="pri" data-a="xplus">Ajouter un exercice</button>${s.x.length ? '<button class="sec" data-a="enprog">Garder comme programme</button>' : ''}<button class="dang" data-a="ssuppr" style="margin-left:auto">Supprimer la séance</button></div>
@@ -511,7 +525,7 @@ const vSeance = () => {
 const vProg = () => {
   const t = brouillon;
   return `<section class="bloc"><div class="row sp"><button class="sec" data-a="quitter">‹ Retour</button><button class="pri" data-a="progok">Enregistrer</button></div><label style="margin-top:16px">Nom du programme<input id="pg-n" data-i="n" value="${esc(t.n)}" placeholder="Ex. : Push, Jambes, Haut du corps"></label>
-  ${t.x.map((x, i) => `<article class="exo"><div class="row sp"><h3>${esc(exo(x.e)?.n || '?')}</h3><div class="row" style="gap:2px"><button class="ico" data-a="xhaut:${i}" aria-label="Monter" ${i ? '' : 'disabled style="opacity:.3"'}>↑</button><button class="sec" data-a="xchange:${i}">Changer</button><button class="ico" data-a="xoter:${i}" aria-label="Retirer">✕</button></div></div>
+  ${t.x.map((x, i) => `<article class="exo"><div class="row sp"><h3>${esc(exo(x.e)?.n || '?')}</h3><div class="row" style="gap:2px"><button class="ico" data-a="xhaut:${i}" aria-label="Monter" ${i ? '' : 'disabled style="opacity:.3"'}>↑</button><button class="sec" data-a="xmodif:${i}">Modifier</button><button class="ico" data-a="xoter:${i}" aria-label="Retirer">✕</button></div></div>
   <div class="champs" style="margin-top:10px"><label>Séries<input id="ps-${i}" data-p="${i}:s" inputmode="numeric" value="${x.s}"></label><label>${exo(x.e)?.type === 's' ? 'Secondes visées' : 'Répétitions visées'}<input id="pr-${i}" data-p="${i}:r" value="${esc(x.r || '')}" placeholder="8-12"></label></div></article>`).join('') || '<p class="vide">Ajoute le premier exercice de ce programme.</p>'}
   <div class="row" style="margin-top:18px"><button class="pri" data-a="xplus">Ajouter un exercice</button>${docs[t.id] ? '<button class="dang" data-a="progsuppr" style="margin-left:auto">Supprimer</button>' : ''}</div></section>`;
 };
@@ -537,6 +551,13 @@ const dlgEditExo = (e, retour) => {
   <label>Mesure<select id="ex-t">${[['kg', 'Poids et répétitions'], ['pc', 'Poids du corps (lest possible)'], ['s', 'Durée en secondes']].map(([k, n]) => `<option value="${k}" ${cur.type === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
   <label>Palier quand tu augmentes (kg)<input id="ex-pas" inputmode="decimal" placeholder="automatique : 1 à 5 kg selon la charge" value="${cur.pas ? String(cur.pas).replace('.', ',') : ''}"></label>
   <fieldset style="border:0;padding:0;margin:0"><legend>Muscles travaillés</legend><p class="sm mut">Touche une fois pour principal (1 série), deux fois pour secondaire (une demi-série).</p><div class="chips" style="margin-top:10px">${t.map(m => { const n = cur.m1.includes(m) ? 1 : cur.m2.includes(m) ? 2 : 0; return `<button type="button" data-a="mus" data-m="${m}" data-n="${n}" aria-pressed="${n > 0}">${m}${['', ' · principal', ' · secondaire'][n]}</button>`; }).join('')}</div></fieldset>${pied(e && `exosuppr:${e.id}`)}</form>`);
+};
+const dlgLigne = i => {
+  const l = brouillon.x[i], e = exo(l.e), [a, b] = String(l.r || '').match(/\d+/g) || [], t = brouillon.k === 's' && docs[brouillon.t], sec = e?.type === 's';
+  ouvrir(`<form data-f="ligne:${i}"><h2 id="dlg-t">Modifier l'exercice</h2>${e ? `<label>Nom de l'exercice<input id="li-n" value="${esc(e.n)}" required></label><p class="sm mut">Le nouveau nom s'affiche partout, y compris dans tes anciennes séances.</p>` : ''}
+  <div class="g2"><label>${sec ? 'Secondes' : 'Répétitions'}, de<input id="li-a" inputmode="numeric" value="${a || ''}"></label><label>à<input id="li-b" inputmode="numeric" value="${b || a || ''}"></label></div>
+  ${t && t.x.some(x => x.e === l.e) ? `<label class="coche"><input type="checkbox" id="li-t" checked><span>Changer aussi dans mon programme « ${esc(t.n)} »</span></label>` : ''}
+  <button type="button" class="sec" data-a="xchange:${i}">Remplacer par un autre exercice</button>${e ? `<button type="button" class="sec" data-a="exo:${e.id}">Muscles, mesure et palier de poids</button>` : ''}${pied()}</form>`);
 };
 const vExos = () => `<section class="bloc"><div class="row sp"><h1>Exercices</h1><button class="pri" data-a="exo:">Nouvel exercice</button></div>${C.MUSCLES.map(([g, ms]) => { const l = [...exos().values()].filter(e => !e.off && ms.includes(e.m1[0])).sort((a, b) => a.n.localeCompare(b.n, 'fr')); return l.length ? `<h2 style="margin-top:28px">${g}</h2><ul class="liste">${l.map(e => `<li><button class="li" data-a="exo:${e.id}"><span>${esc(e.n)}<small>${e.m1.join(', ')}${e.m2?.length ? ' + ' + e.m2.join(', ') : ''}</small></span><span class="mut">Modifier</span></button></li>`).join('')}</ul>` : ''; }).join('')}</section>`;
 
@@ -596,12 +617,39 @@ const vVolume = () => {
 const tracerVolume = () => { const b = $('#graph'); if (b) tracer(b, Array.from({ length: 8 }, (_, i) => C.plus(ui.sem, (i - 7) * 7)).map(l => ({ v: volSem(l).g[ui.grp] || 0, t: 0, l: court(l) })), 'séries', true); };
 
 /* ---------- Repos ---------- */
-let finRepos = 0, tRepos;
-const repos = s => { finRepos = Date.now() + s * 1000; clearInterval(tRepos); const e = $('#repos'); e.innerHTML = `<span aria-label="Repos restant"></span><button data-a="repos30">+30 s</button><button data-a="reposfin" aria-label="Arrêter le repos">✕</button>`; e.hidden = false; const tic = () => { const r = Math.ceil((finRepos - Date.now()) / 1000); if (r <= 0) { clearInterval(tRepos); e.hidden = true; toast('Repos terminé, à toi !'); return; } e.firstChild.textContent = `Repos ${Math.floor(r / 60)}:${String(r % 60).padStart(2, '0')}`; }; tic(); tRepos = setInterval(tic, 250); };
+const SONNE = !!NATIF?.repos; // à partir de l'APK 1.6 : décompte et sonnerie d'Android, même appli fermée
+const dureeRepos = () => +profil().repos || 120;
+let finRepos = 0, tRepos, prevenu = false;
+const pilule = () => {
+  clearInterval(tRepos); prevenu = false; const e = $('#repos');
+  e.innerHTML = '<span aria-label="Repos restant"></span><button data-a="repos30">+30 s</button><button data-a="reposfin" aria-label="Arrêter le repos">✕</button>'; e.hidden = false;
+  const tic = () => {
+    if (SONNE) finRepos = NATIF.finRepos(); // peut changer depuis la notification
+    const r = Math.ceil((finRepos - Date.now()) / 1000);
+    if (!finRepos || r < -20) { clearInterval(tRepos); e.hidden = true; return; }
+    if (r <= 0 && !prevenu) { prevenu = true; toast('Repos terminé, à toi !'); if (!SONNE) navigator.vibrate?.([500, 250, 500]); }
+    if (r > 0) prevenu = false;
+    e.firstChild.textContent = r > 0 ? 'Repos ' + minSec(r) : 'À toi !';
+  };
+  tRepos = setInterval(tic, 250); tic();
+};
+// Ce qui vient après le repos, pour la notification
+const apresRepos = () => { const s = brouillon; for (const l of s?.x || []) { const j = l.sets.findIndex(q => !q.ok); if (j < 0 || (derniere(l, l.sets.length) < 0 && s.x.some(m => derniere(m, m.sets.length) >= 0 && m.sets.some(q => !q.ok)))) continue; const e = exo(l.e), c = cibleDe(l, s, j, conseils(l, s)); return `${e?.n || 'Exercice'}, série ${j + 1}` + (c && e ? ' : ' + txtSet(c, e.type).replace(' × ', ' kg × ') : ''); } return 'Séance presque finie'; };
+const repos = (s = dureeRepos()) => {
+  const m = profil().rm; if (m === 'non') return;
+  if (m === 'tel' && NATIF?.minuteurTel) return NATIF.minuteurTel(s, 'Repos');
+  finRepos = Date.now() + s * 1000; if (SONNE) NATIF.repos(finRepos, apresRepos()); pilule();
+};
+const reprendreRepos = () => { if (SONNE && NATIF.finRepos() > Date.now()) pilule(); };
+addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reprendreRepos(); });
+const dlgRepos = () => { const m = profil().rm || 'appli', d = dureeRepos(); ouvrir(`<form data-f="repos"><h2 id="dlg-t">Repos entre les séries</h2><div class="g2"><label>Minutes<input id="rp-m" inputmode="numeric" value="${Math.floor(d / 60)}"></label><label>Secondes<input id="rp-s" inputmode="numeric" value="${d % 60}"></label></div>
+  <label>Quand je coche une série<select id="rp-q">${[['appli', 'Lancer le minuteur de l\'appli'], ...(NATIF?.minuteurTel ? [['tel', 'Lancer le minuteur du téléphone']] : []), ['non', 'Ne rien lancer']].map(([k, n]) => `<option value="${k}" ${k === m ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+  <p class="sm mut">${SONNE ? 'Le minuteur de l\'appli sonne même si elle est fermée, avec le volume des alarmes.' : NATIF ? 'Pour que ça sonne quand l\'appli est fermée, installe l\'APK 1.6.' : 'La sonnerie existe dans l\'appli Android.'}</p>
+  ${NATIF?.minuteurTel ? '<button type="button" class="sec" data-a="minuteurtel">Lancer le minuteur du téléphone maintenant</button>' : ''}${pied()}</form>`); };
 
 /* ---------- Actions ---------- */
 const nouvelle = (n, x, t) => { const s = { k: 's', id: 's-' + uid(), n, d: auj(), t0: Date.now(), on: true, pc: +profil().poids || 70, x, ...(t ? { t } : {}) }; if (put(s.id, s)) { brouillon = clone(s); rendre(); scrollTo(0, 0); } };
-const rempl = (i, j) => { const l = brouillon.x[i], p = setsPrec(l.e, brouillon), c = conseils(l, brouillon), n = Math.min(j, p.length - 1), a = c[n], q = l.sets[j]; if (a) { const libre = q.kg == null || q.kg === ''; if (q.r == null || q.r === '') q.r = libre || +q.kg === a.kg ? a.r : +p[n].r; if (libre && a.kg) q.kg = a.kg; } return q; };
+const rempl = (i, j) => { const l = brouillon.x[i], p = setsPrec(l.e, brouillon), c = conseils(l, brouillon), n = Math.min(j, p.length - 1), q = l.sets[j], a = cibleDe(l, brouillon, j, c); if (a?.de) { if (q.r == null || q.r === '') q.r = a.r; if ((q.kg == null || q.kg === '') && a.kg) q.kg = a.kg; } else if (a) { const libre = q.kg == null || q.kg === ''; if (q.r == null || q.r === '') q.r = libre || +q.kg === a.kg ? a.r : +p[n].r; if (libre && a.kg) q.kg = a.kg; } return q; };
 const confirme = (t, act, mot) => ouvrir(`<div><h2 id="dlg-t">${t}</h2><div class="row"><button class="pri" style="background:var(--bas);color:light-dark(#fff,#1a0505)" data-a="${act}">${mot}</button><button class="sec" data-a="fermer">Annuler</button></div></div>`);
 let aImporter = null;
 window.appli = {
@@ -652,11 +700,11 @@ const A = {
     clearTimeout(tSauve); tSauve = null; s.x = x; delete s.on; put(s.id, clone(s)); brouillon = null; A.reposfin(); rendre(); scrollTo(0, 0); toast(`Séance enregistrée : ${nbSets(s)} série${nbSets(s) > 1 ? 's' : ''}, ${f(tonnage(s), 0)} kg`);
   },
   ssuppr: () => confirme('Supprimer cette séance ? C\'est définitif.', 'ssuppr2', 'Supprimer'), ssuppr2: () => { clearTimeout(tSauve); tSauve = null; put(brouillon.id, null); brouillon = null; fermer(); },
-  splus: i => { const s = brouillon.x[i].sets, d = s.at(-1); s.push(d && d.kg != null ? { kg: d.kg } : {}); sauver(); rendre(); }, soter: (i, j) => { brouillon.x[i].sets.splice(+j, 1); sauver(); rendre(); },
-  chk: (i, j) => { const q = brouillon.x[i].sets[j]; if (q.ok) q.ok = false; else { rempl(+i, +j); if (!(+q.r > 0)) return toast('Indique d\'abord les répétitions.'); q.ok = true; if (brouillon.on) repos(120); } sauver(); rendre(); },
+  splus: i => { const s = brouillon.x[i].sets, d = s.at(-1); s.push(d && d.kg != null && !(direct(brouillon) && d.ok) ? { kg: d.kg } : {}); sauver(); rendre(); }, soter: (i, j) => { brouillon.x[i].sets.splice(+j, 1); sauver(); rendre(); },
+  chk: (i, j) => { const q = brouillon.x[i].sets[j]; if (q.ok) q.ok = false; else { rempl(+i, +j); if (!(+q.r > 0)) return toast('Indique d\'abord les répétitions.'); q.ok = true; if (brouillon.on) repos(); } sauver(); rendre(); },
   xhaut: i => { const x = brouillon.x; i = +i; [x[i - 1], x[i]] = [x[i], x[i - 1]]; sauver(); rendre(); }, xoter: i => { brouillon.x.splice(+i, 1); sauver(); rendre(); },
   xplus: () => dlgExo(id => brouillon.x.push(brouillon.k === 's' ? { e: id, sets: (setsPrec(id, brouillon).length ? setsPrec(id, brouillon) : [1, 1, 1]).map(() => ({})) } : { e: id, s: 3, r: exo(id).type === 's' ? '45' : '8-12' })),
-  xchange: i => dlgExo(id => { const l = brouillon.x[i]; l.e = id; if (l.sets) l.sets = l.sets.map(() => ({})); }),
+  xchange: i => dlgExo(id => { const l = brouillon.x[i]; l.e = id; if (l.sets && brouillon.on) l.sets = l.sets.map(() => ({})); }),
   prendre: id => { surChoix?.(id); surChoix = null; sauver(); fermer(); }, gexo: g => { filtreM = filtreM === g ? '' : g; listeExos(); },
   prog: id => { brouillon = id ? clone(docs[id]) : { k: 't', id: 't-' + uid(), n: '', x: [] }; rendre(); scrollTo(0, 0); },
   progok: () => { if (!brouillon.n.trim()) return toast('Donne un nom au programme.'); if (!brouillon.x.length) return toast('Ajoute au moins un exercice.'); if (put(brouillon.id, clone(brouillon))) { brouillon = null; rendre(); } },
@@ -665,9 +713,20 @@ const A = {
   exo: id => dlgEditExo(id ? exo(id) : null, !!surChoix && dlg.open), exosuppr: id => { cacheExos = null; put(id, { ...clone(exo(id)), k: 'e', off: true }); cacheExos = null; fermer(); },
   mus: (_, b) => { const n = (+b.dataset.n + 1) % 3; b.dataset.n = n; b.setAttribute('aria-pressed', n > 0); b.textContent = b.dataset.m + ['', ' · principal', ' · secondaire'][n]; },
   mes: k => { ui.mes = k; rendre(); }, voirexo: id => { ui.exo = id; rendre(); scrollTo(0, 0); }, sem: n => { ui.sem = C.plus(ui.sem, +n); rendre(); }, grp: g => { ui.grp = g; rendre(); },
-  repos30: () => { finRepos += 30000; }, reposfin: () => { clearInterval(tRepos); $('#repos').hidden = true; }
+  xmodif: i => dlgLigne(+i), dyn: () => { reglage({ dyn: profil().dyn === false }); rendre(); toast(profil().dyn === false ? 'Objectif en direct coupé' : 'Objectif en direct activé'); },
+  reglerepos: dlgRepos, minuteurtel: () => { const s = (num($('#rp-m').value) || 0) * 60 + (num($('#rp-s').value) || 0); if (s > 0) NATIF.minuteurTel(Math.round(s), 'Repos'); },
+  repos30: () => { finRepos = Math.max(finRepos, Date.now()) + 30000; if (SONNE) NATIF.repos(finRepos, ''); }, reposfin: () => { clearInterval(tRepos); finRepos = 0; if (SONNE) NATIF.reposStop(); $('#repos').hidden = true; }
 };
 const F = {
+  ligne: i => {
+    const l = brouillon.x[+i], e = exo(l.e), n = $('#li-n')?.value.trim(), a = Math.round(num($('#li-a').value) || 0), b = Math.round(num($('#li-b').value) || 0), t = $('#li-t')?.checked && clone(docs[brouillon.t]);
+    if (a < 0 || b < 0) return toast('Indique des nombres positifs.');
+    const r = a && b ? (a === b ? '' + a : Math.min(a, b) + '-' + Math.max(a, b)) : a || b ? '' + (a || b) : /\d/.test(l.r || '') ? '' : l.r || '';
+    if (e && n && n !== e.n && !put(e.id, { ...clone(e), k: 'e', id: e.id, n })) return;
+    if (r !== (l.r || '')) { l.r = r; sauver(); sauver(true); if (t) { for (const x of t.x) if (x.e === l.e) x.r = r; put(t.id, t); } }
+    cacheExos = null; fermer(); toast('Exercice modifié');
+  },
+  repos: () => { const s = Math.round((num($('#rp-m').value) || 0) * 60 + (num($('#rp-s').value) || 0)); if (!(s >= 5 && s <= 3600)) return toast('Choisis un repos entre 5 secondes et 1 heure.'); if (reglage({ repos: s, rm: $('#rp-q').value })) fermer(); },
   relais: () => { $('#re-ok').disabled = true; $('#re-e').textContent = 'Je cherche ton PC…'; NATIF.relier($('#re-c').value); },
   photo: () => { if (!AUTO) return versClaude(); if (!image) return toast('Prends d\'abord une photo.'); if (!envoi) analyser(); },
   plat: () => {
@@ -679,7 +738,7 @@ const F = {
   scan: () => { const c = $('#sc-n').value.replace(/\D/g, ''), e = c.length === 12 ? '0' + c : c; if (![8, 13].includes(e.length) || !window.Scan.cle(e)) return toast('Ce numéro n\'est pas un code-barres valide.'); parEan(e); },
   qte: (id, k, i) => { const g = num($('#qte').value); if (!(g > 0)) return toast('Indique une quantité.'); const l = { f: id, g, n: aliment(id).n }; if (!majJour(m => { m[k] ||= []; i === '' ? m[k].push(l) : m[k][i] = l; })) return; if (i === '') { toast('Ajouté'); dlgAjout(k); } else fermer(); },
   modele: k => { const n = $('#mo-n').value.trim(); if (!n) return; const id = 'r-' + uid(); put(id, { k: 'r', id, n, l: clone(jourDoc(ui.d).m[k]) }); fermer(); toast('Repas gardé'); },
-  profil: () => { const p = { k: 'profil' }; for (const c of ['age', 'taille', 'poids', 'act', 'obj', 'prot', 'kcal', 'phy']) { const v = num($('#pf-' + c).value); if (v != null) p[c] = v; } p.sexe = $('#pf-sexe').value; if (put('profil', p)) fermer(); },
+  profil: () => { const p = { ...clone(profil()), k: 'profil' }; for (const c of ['age', 'taille', 'poids', 'act', 'obj', 'prot', 'kcal', 'phy']) { const v = num($('#pf-' + c).value); if (v != null) p[c] = v; else delete p[c]; } p.sexe = $('#pf-sexe').value; if (put('profil', p)) fermer(); },
   supp: id => {
     const v = {}; $$('.su').forEach(l => { const k = $('select', l).value, q = num($('input', l).value); if (k && q > 0) v[k] = q; }); const sem = num($('#su-s').value);
     if (!Object.keys(v).length) return toast('Indique au moins un nutriment et sa quantité.'); if (!(sem > 0)) return toast('Indique le nombre de prises par semaine.');
@@ -722,9 +781,11 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'px') { ui.exo = t.value; t.blur(); rendre(); } else if (t.id === 'pr-img' && t.files[0]) lirePhoto(t.files[0]);
   else if (t.id === 'ph-f' && t.files[0]) createImageBitmap(t.files[0]).then(b => $('#ph-i') && garderImage(b, b.width, b.height), () => toast('Cette image n\'a pas pu être lue.'));
+  else if (t.dataset.c === 'kg' && brouillon) majCibles(+t.closest('.set').dataset.s.split(':')[0]);
   else if (t.dataset.c === 'r' && brouillon) { // répétitions saisies = série faite
     const li = t.closest('.set'), [i, j] = li.dataset.s.split(':'), q = brouillon.x[i].sets[j];
-    if (+q.r > 0 && !q.ok) { rempl(+i, +j); q.ok = true; li.classList.add('fait'); const kg = $('[data-c=kg]', li); if (kg && q.kg != null) kg.value = q.kg; $('.chk', li).setAttribute('aria-pressed', 'true'); if (brouillon.on) repos(120); sauver(); }
+    if (+q.r > 0 && !q.ok) { rempl(+i, +j); q.ok = true; li.classList.add('fait'); const kg = $('[data-c=kg]', li); if (kg && q.kg != null) kg.value = q.kg; $('.chk', li).setAttribute('aria-pressed', 'true'); if (brouillon.on) repos(); sauver(); }
+    majCibles(+i);
   }
 });
 
@@ -734,6 +795,7 @@ const demarrer = d => {
   rendre();
   chargerAliments().then(rafraichir, () => note('La table des aliments n\'a pas pu être chargée. Recharge la page.'));
   ouvrirStock();
+  reprendreRepos();
   NATIF?.pret(); // cette version démarre bien : pas de retour en arrière
   window.claude?.use?.('sample').then(async s => { photoOk = !!(s && (await s.limits()).images); const p = $('#pr-photo'); if (p) p.hidden = !photoOk; }).catch(() => { });
 };

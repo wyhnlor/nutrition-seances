@@ -31,7 +31,7 @@ import org.json.JSONObject;
 /** Affiche l'appli (dossier assets) et garde ses données dans un fichier privé. Réseau : Open Food Facts, mises à jour, et photos chiffrées vers le PC (Relais). */
 public class Principale extends Activity {
   private static final String HOTE = "appli.nutrition.invalid";
-  private static final int EXPORT = 1, IMPORT = 2, CAMERA = 3, GALERIE = 4;
+  private static final int EXPORT = 1, IMPORT = 2, CAMERA = 3, GALERIE = 4, NOTES = 5;
   private static final int MAX_IMPORT = 50 * 1024 * 1024;
   private WebView vue;
   private String aExporter;
@@ -93,6 +93,7 @@ public class Principale extends Activity {
   }
 
   @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {
+    if (code == NOTES) { if (r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) Minuteur.decompte(this); else message("Sans les notifications, le repos ne peut pas sonner."); return; }
     if (code != CAMERA || demandeCamera == null) return;
     if (r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) demandeCamera.grant(demandeCamera.getResources()); else demandeCamera.deny();
     demandeCamera = null;
@@ -200,6 +201,21 @@ public class Principale extends Activity {
       ClipData c = presse().getPrimaryClip();
       CharSequence t = c == null || c.getItemCount() == 0 ? "" : c.getItemAt(0).coerceToText(Principale.this);
       return t == null ? "" : t.length() > 20000 ? t.toString().substring(0, 20000) : t.toString();
+    }
+
+    /** Repos : sonne à « fin » (millisecondes), appli ouverte ou non. */
+    @JavascriptInterface public void repos(double fin, String texte) {
+      Minuteur.lancer(Principale.this, (long) fin, texte);
+      if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) runOnUiThread(() -> requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, NOTES));
+    }
+    @JavascriptInterface public void reposStop() { Minuteur.arreter(Principale.this); }
+    @JavascriptInterface public double finRepos() { return Minuteur.fin(Principale.this); }
+    /** Minuteur de l'appli Horloge du téléphone, lancé sans quitter la séance. */
+    @JavascriptInterface public void minuteurTel(int secondes, String nom) {
+      runOnUiThread(() -> {
+        try { startActivity(new Intent(android.provider.AlarmClock.ACTION_SET_TIMER).putExtra(android.provider.AlarmClock.EXTRA_LENGTH, secondes).putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, nom).putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)); message("Minuteur du téléphone lancé"); }
+        catch (ActivityNotFoundException | SecurityException e) { message("Ce téléphone n'accepte pas de lancer son minuteur."); }
+      });
     }
 
     @JavascriptInterface public boolean relie() { return relais.relie(); }
