@@ -3,13 +3,17 @@ package fr.nutritionseances;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.AtomicFile;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -27,10 +31,11 @@ import org.json.JSONObject;
 /** Affiche l'appli (dossier assets) et garde ses données dans un fichier privé. Réseau : Open Food Facts et mises à jour seulement. */
 public class Principale extends Activity {
   private static final String HOTE = "appli.nutrition.invalid";
-  private static final int EXPORT = 1, IMPORT = 2, CAMERA = 3;
+  private static final int EXPORT = 1, IMPORT = 2, CAMERA = 3, GALERIE = 4;
   private static final int MAX_IMPORT = 50 * 1024 * 1024;
   private WebView vue;
   private String aExporter;
+  private ValueCallback<Uri[]> imageDemandee;
   private MiseAJour maj;
   private PermissionRequest demandeCamera;
   private long derniereVerif;
@@ -72,6 +77,12 @@ public class Principale extends Activity {
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { d.grant(d.getResources()); return; }
         demandeCamera = d;
         requestPermissions(new String[] { Manifest.permission.CAMERA }, CAMERA);
+      }
+      @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> r, FileChooserParams p) {
+        if (imageDemandee != null) imageDemandee.onReceiveValue(null);
+        imageDemandee = r;
+        try { startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), GALERIE); return true; }
+        catch (ActivityNotFoundException e) { imageDemandee = null; return false; }
       }
       @Override public void onPermissionRequestCanceled(PermissionRequest d) { if (d == demandeCamera) demandeCamera = null; }
     });
@@ -116,6 +127,11 @@ public class Principale extends Activity {
   private void message(String t) { vue.evaluateJavascript("window.appli && window.appli.message(" + JSONObject.quote(t) + ")", null); }
 
   @Override protected void onActivityResult(int code, int resultat, Intent d) {
+    if (code == GALERIE) {
+      if (imageDemandee != null) imageDemandee.onReceiveValue(resultat == RESULT_OK && d != null && d.getData() != null ? new Uri[] { d.getData() } : null);
+      imageDemandee = null;
+      return;
+    }
     if (resultat != RESULT_OK || d == null || d.getData() == null) { aExporter = null; return; }
     Uri u = d.getData();
     if (code == EXPORT) {
@@ -161,6 +177,28 @@ public class Principale extends Activity {
       return true;
     }
     @JavascriptInterface public void appliquer() { runOnUiThread(() -> { maj.choisir(); vue.clearCache(true); vue.reload(); }); }
+
+    /** Ouvre l'appli Claude avec la photo et la demande. La demande est aussi copiée, au cas où Claude ne la reprendrait pas. */
+    @JavascriptInterface public void partager(String jpeg, String texte) {
+      runOnUiThread(() -> {
+        try (FileOutputStream s = new FileOutputStream(PhotoPartagee.fichier(Principale.this))) { s.write(Base64.decode(jpeg, Base64.DEFAULT)); }
+        catch (IOException | IllegalArgumentException e) { message("La photo n'a pas pu être préparée."); return; }
+        presse().setPrimaryClip(ClipData.newPlainText("Demande", texte));
+        Intent i = new Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, PhotoPartagee.ADRESSE).putExtra(Intent.EXTRA_TEXT, texte).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        i.setClipData(ClipData.newRawUri("", PhotoPartagee.ADRESSE));
+        try { startActivity(new Intent(i).setPackage("com.anthropic.claude")); }
+        catch (ActivityNotFoundException | SecurityException e) { startActivity(Intent.createChooser(i, "Envoyer à Claude")); }
+      });
+    }
+    @JavascriptInterface public void coller() {
+      runOnUiThread(() -> {
+        ClipData c = presse().getPrimaryClip();
+        CharSequence t = c == null || c.getItemCount() == 0 ? "" : c.getItemAt(0).coerceToText(Principale.this);
+        String s = t == null ? "" : t.length() > 20000 ? t.toString().substring(0, 20000) : t.toString();
+        vue.evaluateJavascript("window.appli.colle(" + JSONObject.quote(s) + ")", null);
+      });
+    }
+    private ClipboardManager presse() { return (ClipboardManager) getSystemService(CLIPBOARD_SERVICE); }
 
     @JavascriptInterface public void importer() {
       runOnUiThread(() -> ouvrir(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT));

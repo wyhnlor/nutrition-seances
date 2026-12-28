@@ -111,8 +111,8 @@
     if (!sets.length) return [];
     const c = q => charge(q, ex.type, s.pc);
     const mieux = m => Math.max(...sets.map(m));
-    return [{ d: s.d, id: s.id, rm: mieux(q => rm(c(q), +q.r)), max: mieux(c), vol: sets.reduce((a, q) => a + c(q) * +q.r, 0), rep: mieux(q => +q.r), sets }];
-  }).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
+    return [{ d: s.d, t0: s.t0 || 0, id: s.id, rm: mieux(q => rm(c(q), +q.r)), max: mieux(c), vol: sets.reduce((a, q) => a + c(q) * +q.r, 0), rep: mieux(q => +q.r), sets }];
+  }).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.t0 - b.t0);
   const moy = a => a.reduce((x, y) => x + y, 0) / a.length;
   // Compare les 3 dernières séances aux 3 précédentes
   const verdict = (h, cle) => {
@@ -121,6 +121,43 @@
     const b = moy(h.slice(-k).map(p => p[cle])), a = moy(h.slice(-2 * k, -k).map(p => p[cle]));
     const e = a ? (b - a) / a * 100 : 0;
     return { v: e > 2 ? 'hausse' : e < -2 ? 'baisse' : 'plat', e };
+  };
+
+  // ---- Surcharge progressive ----
+  // Au-delà de 10 répétitions on monte le poids. Un objectif de programme qui exclut 10 (6-8, 12-15) fixe son propre seuil.
+  const seuil = obj => { const n = (String(obj || '').match(/\d+/g) || []).map(Number); return n.length && (n[0] > 10 || n.at(-1) < 10) ? n.at(-1) : 10; };
+  const palier = (kg, ex) => +ex.pas > 0 ? +ex.pas : kg < 10 ? 1 : kg < 20 || /halt/i.test(ex.n.normalize('NFD').replace(/[\u0300-\u036f]/g, '')) ? 2 : kg >= 100 && MUSCLES[0][1].includes(ex.m1[0]) ? 5 : 2.5;
+  // Séries faites la dernière fois -> ce qu'il faut viser aujourd'hui : {kg, r, haut (poids augmenté), ech (échauffement)}
+  const conseil = (sets, ex, obj, pc) => {
+    const s = seuil(obj), kgs = sets.map(q => +q.kg || 0), top = Math.max(0, ...kgs), prem = kgs.indexOf(top);
+    return sets.map((q, i) => {
+      const kg = kgs[i], r = +q.r;
+      if (ex.type === 's') return { kg: 0, r: r + 5 };
+      if (i < prem && kg < top * .7) return { kg, r, ech: true };
+      if (kg <= 0 || r <= s) return { kg, r: r + 1 };
+      const nv = +(kg + palier(kg, ex) * (r >= s + 5 ? 2 : 1)).toFixed(2), c = x => charge({ kg: x }, ex.type, pc);
+      return { kg: nv, r: Math.max(Math.min(5, s), Math.min(s, Math.floor(30 * (rm(c(kg), r) / c(nv) - 1) + 1e-9))), haut: true };
+    });
+  };
+
+  // ---- Plat estimé par Claude à partir d'une photo ----
+  const PLAT = NUT.filter(n => !['sel', 'agm', 'agp'].includes(n.k));
+  const demandePlat = (texte, g, vegan) => `Estime ce que contient le plat de la photo, pour mon carnet de nutrition.
+${texte ? 'Ce que c\'est : ' + texte + '\n' : ''}${g ? 'Quantité mangée : ' + g + ' g. Utilise ce poids.\n' : 'Je ne connais pas le poids : estime-le.\n'}${vegan ? 'Je mange vegan : suppose des ingrédients végétaux, sauf si je dis le contraire.\n' : ''}
+Une estimation grossière suffit, ne me pose pas de question. Réponds uniquement par un bloc de code JSON, sans rien autour, avec cette forme :
+{"plat": "nom court", "poids_g": nombre, "remarque": "une phrase sur ce qui est le plus incertain", "v": {"kcal": nombre, "prot": nombre}}
+Dans "v", mets les quantités pour TOUTE la portion mangée (pas pour 100 g), en nombres simples, avec ces clés : ${PLAT.map(n => `${n.k} (${n.n}, ${n.u})`).join(', ')}. Laisse de côté une clé que tu ne peux vraiment pas estimer.`;
+  // Renvoie {n, g, x (pour 100 g), note} ou {err}
+  const lirePlat = t => {
+    t = String(t || '');
+    if (/pour mon carnet de nutrition/.test(t) && /avec ces clés/.test(t)) return { err: 'C\'est encore ma demande. Copie la réponse de Claude, puis reviens coller.' };
+    let o; try { o = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch { }
+    if (!o?.v || typeof o.v !== 'object') return { err: 'Je ne trouve pas la réponse de Claude. Copie tout son message, puis réessaie.' };
+    const val = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null, g = val(o.poids_g), v = k => val(o.v[k]);
+    if (!(g > 0 && g <= 5000) || ['kcal', 'prot', 'gluc', 'lip'].some(k => v(k) == null)) return { err: 'Il manque le poids ou les calories dans cette réponse. Demande à Claude de la refaire.' };
+    if (v('kcal') > g * 9.1 || v('prot') + v('gluc') + v('lip') > g * 1.05) return { err: 'Ces chiffres sont impossibles pour ce poids. Demande à Claude de les refaire.' };
+    const x = NUT.map(n => { const q = n.k === 'sel' ? (v('na') == null ? null : v('na') / 400) : v(n.k); return q == null ? null : +(q * 100 / g).toPrecision(4); });
+    return { n: String(o.plat || 'Plat en photo').slice(0, 80), g, x, note: typeof o.remarque === 'string' ? o.remarque.slice(0, 300) : '' };
   };
 
   const MUSCLES = [
@@ -168,5 +205,5 @@
     X('crunch', 'Crunch poulie', 'Abdos'), X('releve', 'Relevé de jambes', 'Abdos', '', 'pc'), X('gainage', 'Gainage', 'Abdos', '', 's')
   ];
 
-  root.Calc = { NUT, IX, SUIVI, kcalCible, cibles, somme, bilan, etat, apportSupp, b12Equiv, iso, jour, plus, lundi, charge, rm, faites, histo, verdict, volume, MUSCLES, EXOS };
+  root.Calc = { NUT, IX, SUIVI, kcalCible, cibles, somme, bilan, etat, apportSupp, b12Equiv, iso, jour, plus, lundi, charge, rm, faites, histo, verdict, seuil, palier, conseil, demandePlat, lirePlat, volume, MUSCLES, EXOS };
 })(typeof module === 'undefined' ? window : module.exports);

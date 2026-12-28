@@ -349,6 +349,37 @@ const scanner = async () => {
   tour();
 };
 
+/* ---------- Photo d'un plat, estimée dans l'appli Claude ---------- */
+const PHOTO = !!NATIF?.partager; // à partir de l'APK 1.3
+let image = null, plat = null;
+const dlgPhoto = async () => {
+  image = null;
+  ouvrir(`<form data-f="photo"><h2 id="dlg-t">Photo du plat</h2><div class="viseur"><video id="ph-v" playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video><img id="ph-i" alt="Photo du plat" hidden></div><p id="ph-e" class="sm mut" role="status"></p>
+  <div class="row"><button type="button" class="pri" id="ph-p" data-a="prise">Prendre la photo</button><button type="button" class="sec" id="ph-r" data-a="photo" hidden>Refaire</button><button type="button" class="sec" data-a="galerie">Choisir une image</button><input type="file" accept="image/*" id="ph-f" hidden></div>
+  <label>Ce que c'est<input id="ph-t" maxlength="300" autocomplete="off" placeholder="Ex. : curry de pois chiches, riz, lait de coco"></label>
+  <label>Poids mangé en grammes (si tu le connais)<input id="ph-g" inputmode="decimal" autocomplete="off"></label>
+  <button class="pri">Envoyer à Claude</button>
+  <p class="sm mut">Ton appli Claude s'ouvre avec la photo et le texte : envoie, copie la réponse, puis reviens ici.</p>
+  <div class="row"><button type="button" class="pri" data-a="coller">Coller la réponse</button><button type="button" class="sec" data-a="fermer">Annuler</button></div></form>`);
+  const v = $('#ph-v'), dit = t => { const e = $('#ph-e'); if (e) e.textContent = t; };
+  let s; try { s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } }); }
+  catch { if (v.isConnected && !image) { $('#ph-p').hidden = true; dit('L\'appareil photo ne s\'ouvre pas. Choisis une image à la place.'); } return; }
+  if (!v.isConnected || image) return s.getTracks().forEach(t => t.stop());
+  finScan(); flux = s; v.srcObject = s; await v.play().catch(() => { });
+};
+const garderImage = (src, w, h) => {
+  const k = Math.min(1, 1280 / Math.max(w, h)), c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  image = c.toDataURL('image/jpeg', .85); finScan();
+  $('#ph-i').src = image; $('#ph-i').hidden = false; $('#ph-v').hidden = $('#ph-p').hidden = true; $('#ph-r').hidden = false; $('#ph-e').textContent = '';
+};
+const dlgPlat = p => {
+  plat = p; const c = repasCible || 'dj';
+  ouvrir(`<form data-f="plat"><h2 id="dlg-t">${esc(p.n)}</h2><p class="sm mut">Estimation de Claude d'après ta photo : un ordre de grandeur, pas une mesure.${p.note ? ' ' + esc(p.note) : ''}</p>
+  <div class="g2"><label>Repas<select id="pl-r">${REPAS.map(([k, n]) => `<option value="${k}" ${k === c ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label>Quantité mangée (g)<input id="pl-g" inputmode="decimal" value="${String(+p.g.toFixed(1)).replace('.', ',')}" required></label></div>
+  <div id="apercu"></div>${pied(null, 'Ajouter')}</form>`);
+  apercuDe(p, p.g);
+};
+
 /* ---------- Dialogues nutrition ---------- */
 const dlg = $('#dlg');
 const ouvrir = h => { finScan(); dlg.innerHTML = h; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; };
@@ -383,7 +414,7 @@ const dlgAjout = k => {
   repasCible = k;
   ouvrir(`<div><div class="row sp"><h2 id="dlg-t">${REPAS.find(r => r[0] === k)[1]}</h2><button class="sec" data-a="fermer">Terminé</button></div>
   <input id="rech" type="search" placeholder="Chercher un aliment" aria-label="Chercher un aliment" autocomplete="off">
-  <div class="chips"><button data-a="vegan" aria-pressed="${ui.vegan}">Vegan seulement</button>${NATIF ? '<button data-a="scan">Scanner un code-barres</button>' : ''}<button data-a="produit:">Créer un produit</button></div><div id="res"></div></div>`);
+  <div class="chips"><button data-a="vegan" aria-pressed="${ui.vegan}">Vegan seulement</button>${NATIF ? '<button data-a="scan">Scanner un code-barres</button>' : ''}${PHOTO ? '<button data-a="photo">Photo du plat</button>' : ''}<button data-a="produit:">Créer un produit</button></div><div id="res"></div></div>`);
   resultats(); $('#rech').focus();
 };
 const resultats = () => {
@@ -400,7 +431,10 @@ const dlgQte = (id, k, i) => {
   apercu(); $('#qte').select();
 };
 const apercu = () => {
-  const [, id] = dlg.querySelector('form').dataset.f.split(':'), a = aliment(id), g = num($('#qte').value) || 0, T = C.cibles(profil());
+  const [, id] = dlg.querySelector('form').dataset.f.split(':'); apercuDe(aliment(id), num($('#qte').value) || 0);
+};
+const apercuDe = (a, g) => {
+  const T = C.cibles(profil());
   const v = k => Math.max(0, a.x[C.IX[k]] || 0) * g / 100;
   const forts = C.SUIVI.filter(k => T[k].t && !['prot', 'fibres', 'la'].includes(k)).map(k => [k, v(k) / T[k].t]).filter(x => x[1] >= .1).sort((x, y) => y[1] - x[1]).slice(0, 6);
   $('#apercu').innerHTML = `<div class="kpi"><div><b>${f(v('kcal'), 0)}</b>kcal</div><div><b>${f(v('prot'), 1)}</b>g protéines</div><div><b>${f(v('gluc'), 1)}</b>g glucides</div><div><b>${f(v('lip'), 1)}</b>g lipides</div></div>${forts.length ? `<p class="sm" style="margin-top:10px">Part de tes besoins du jour : ${forts.map(([k, p]) => `${C.NUT[C.IX[k]].n} ${f(p * 100, 0)} %`).join(', ')}.</p>` : ''}`;
@@ -433,21 +467,28 @@ const vSeances = () => {
 };
 const precedente = (eid, s) => seances().find(o => !o.on && o.id !== s.id && o.d <= s.d && o.x.some(l => l.e === eid && C.faites(l.sets).length));
 const setsPrec = (eid, s) => { const p = precedente(eid, s); return p ? p.x.filter(l => l.e === eid).flatMap(l => C.faites(l.sets)) : []; };
+const conseils = (l, s) => C.conseil(setsPrec(l.e, s), exo(l.e) || { n: '', type: 'kg', m1: [] }, l.r, s.pc);
+// Phrase affichée sous l'exercice : augmenter, ou gagner une répétition
+const phraseConseil = (c, e, obj) => {
+  if (!c.length) return ''; const h = c.filter(x => x.haut), s = C.seuil(obj);
+  if (h.length) return `<p class="monte"><b>↑ Augmente le poids : ${[...new Set(h.map(x => (e.type === 'pc' ? '+' : '') + f(x.kg, 2) + ' kg'))].join(' puis ')}</b>${h.length < c.length ? `, série${h.length > 1 ? 's' : ''} ${c.flatMap((x, i) => x.haut ? [i + 1] : []).join(', ')}` : ''}. Tu as dépassé ${s} répétitions la dernière fois.</p>`;
+  return `<p class="sm mut" style="margin-top:6px">${e.type === 's' ? 'Vise 5 secondes de plus par série.' : c.some(x => x.kg > 0) ? `Garde le même poids et vise une répétition de plus. Au-dessus de ${s}, tu augmentes.` : 'Vise une répétition de plus par série.'}</p>`;
+};
 const txtSet = (q, type) => type === 's' ? f(+q.r, 0) + ' s' : type === 'pc' ? `${+q.kg ? '+' + f(+q.kg, 2) + ' × ' : ''}${q.r} rép.` : `${f(+q.kg || 0, 2)} × ${q.r}`;
 const vSeance = () => {
   const s = brouillon;
   return `<section class="bloc"><div class="row sp"><button class="sec" data-a="quitter">‹ Retour</button>${s.on ? '<button class="pri" data-a="finir">Terminer la séance</button>' : '<span class="mut">Modifications enregistrées au fil de la saisie</span>'}</div>
   <div class="g2" style="margin-top:16px"><label>Nom<input id="se-n" data-i="n" value="${esc(s.n)}"></label><label>Date<input id="se-d" data-i="d" type="date" value="${s.d}"></label></div>
   ${s.x.map((l, i) => {
-    const e = exo(l.e) || { n: 'Exercice supprimé', type: 'kg', m1: [] }, p = setsPrec(l.e, s), d = precedente(l.e, s), sec = e.type === 's';
+    const e = exo(l.e) || { n: 'Exercice supprimé', type: 'kg', m1: [] }, p = setsPrec(l.e, s), d = precedente(l.e, s), sec = e.type === 's', cs = conseils(l, s);
     return `<article class="exo"><div class="row sp"><div><h3>${esc(e.n)}</h3><p class="sm mut">${e.m1.join(', ')}${l.r ? ' · objectif ' + esc(l.r) + (sec ? ' s' : ' rép.') : ''}${d ? ' · dernière fois le ' + court(d.d) : ''}</p></div>
-    <div class="row" style="gap:2px"><button class="ico" data-a="xhaut:${i}" aria-label="Monter" ${i ? '' : 'disabled style="opacity:.3"'}>↑</button><button class="sec" data-a="xchange:${i}">Changer</button><button class="ico" data-a="xoter:${i}" aria-label="Retirer l'exercice">✕</button></div></div>
+    <div class="row" style="gap:2px"><button class="ico" data-a="xhaut:${i}" aria-label="Monter" ${i ? '' : 'disabled style="opacity:.3"'}>↑</button><button class="sec" data-a="xchange:${i}">Changer</button><button class="ico" data-a="xoter:${i}" aria-label="Retirer l'exercice">✕</button></div></div>${phraseConseil(cs, e, l.r)}
     <div class="sets"><div class="set ${sec ? 'pc0' : ''}"><span class="tete">N°</span><span class="tete">Avant</span>${sec ? '' : `<span class="tete">${e.type === 'pc' ? 'Lest kg' : 'Kg'}</span>`}<span class="tete">${sec ? 'Secondes' : 'Rép.'}</span><span class="tete">Fait</span><span></span></div>
-    ${l.sets.map((q, j) => { const a = p[Math.min(j, p.length - 1)]; return `<div class="set ${sec ? 'pc0' : ''} ${q.ok ? 'fait' : ''}" data-s="${i}:${j}"><span class="tete">${j + 1}</span><span class="tete">${p[j] ? txtSet(p[j], e.type) : '–'}</span>${sec ? '' : `<input id="kg-${i}-${j}" data-c="kg" inputmode="decimal" aria-label="Poids série ${j + 1}" placeholder="${a && +a.kg ? f(+a.kg, 2) : e.type === 'pc' ? '0' : ''}" value="${q.kg ?? ''}">`}<input id="r-${i}-${j}" data-c="r" inputmode="numeric" aria-label="Répétitions série ${j + 1}" placeholder="${a ? a.r : ''}" value="${q.r ?? ''}"><button class="chk" data-a="chk:${i}:${j}" aria-label="Série ${j + 1} faite" aria-pressed="${!!q.ok}">✓</button><button class="x" data-a="soter:${i}:${j}" aria-label="Supprimer la série ${j + 1}">✕</button></div>`; }).join('')}</div>
+    ${l.sets.map((q, j) => { const a = cs[Math.min(j, cs.length - 1)]; return `<div class="set ${sec ? 'pc0' : ''} ${q.ok ? 'fait' : ''}" data-s="${i}:${j}"><span class="tete">${j + 1}</span><span class="tete">${p[j] ? txtSet(p[j], e.type) : '–'}</span>${sec ? '' : `<input id="kg-${i}-${j}" data-c="kg" ${a?.haut ? 'class="haut"' : ''} inputmode="decimal" aria-label="Poids série ${j + 1}" placeholder="${a && +a.kg ? f(+a.kg, 2) : e.type === 'pc' ? '0' : ''}" value="${q.kg ?? ''}">`}<input id="r-${i}-${j}" data-c="r" inputmode="numeric" aria-label="Répétitions série ${j + 1}" placeholder="${a ? a.r : ''}" value="${q.r ?? ''}"><button class="chk" data-a="chk:${i}:${j}" aria-label="Série ${j + 1} faite" aria-pressed="${!!q.ok}">✓</button><button class="x" data-a="soter:${i}:${j}" aria-label="Supprimer la série ${j + 1}">✕</button></div>`; }).join('')}</div>
     <button class="sec" style="margin-top:10px" data-a="splus:${i}">Ajouter une série</button></article>`;
   }).join('')}
   <div class="row" style="margin-top:18px"><button class="pri" data-a="xplus">Ajouter un exercice</button>${s.x.length ? '<button class="sec" data-a="enprog">Garder comme programme</button>' : ''}<button class="dang" data-a="ssuppr" style="margin-left:auto">Supprimer la séance</button></div>
-  <p class="sm mut" style="margin-top:14px">Les chiffres en gris viennent de ta dernière séance. Touche ✓ pour les reprendre tels quels. Seules les séries cochées comptent.</p></section>`;
+  <p class="sm mut" style="margin-top:14px">« Avant » montre ta dernière séance. Les chiffres dans les cases sont l'objectif du jour, en orange quand le poids monte. Touche ✓ si tu l'as atteint, sinon écris ce que tu as vraiment fait, poids compris. Seules les séries cochées comptent.</p></section>`;
 };
 const vProg = () => {
   const t = brouillon;
@@ -476,6 +517,7 @@ const dlgEditExo = (e, retour) => {
   const t = C.MUSCLES.flatMap(m => m[1]), cur = e || { n: '', m1: [], m2: [], type: 'kg' };
   ouvrir(`<form data-f="exo:${e?.id || ''}:${retour ? 1 : ''}"><h2 id="dlg-t">${e ? 'Modifier l\'exercice' : 'Nouvel exercice'}</h2><label>Nom<input id="ex-n" value="${esc(cur.n)}" required></label>
   <label>Mesure<select id="ex-t">${[['kg', 'Poids et répétitions'], ['pc', 'Poids du corps (lest possible)'], ['s', 'Durée en secondes']].map(([k, n]) => `<option value="${k}" ${cur.type === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+  <label>Palier quand tu augmentes (kg)<input id="ex-pas" inputmode="decimal" placeholder="automatique : 1 à 5 kg selon la charge" value="${cur.pas ? String(cur.pas).replace('.', ',') : ''}"></label>
   <fieldset style="border:0;padding:0;margin:0"><legend>Muscles travaillés</legend><p class="sm mut">Touche une fois pour principal (1 série), deux fois pour secondaire (une demi-série).</p><div class="chips" style="margin-top:10px">${t.map(m => { const n = cur.m1.includes(m) ? 1 : cur.m2.includes(m) ? 2 : 0; return `<button type="button" data-a="mus" data-m="${m}" data-n="${n}" aria-pressed="${n > 0}">${m}${['', ' · principal', ' · secondaire'][n]}</button>`; }).join('')}</div></fieldset>${pied(e && `exosuppr:${e.id}`)}</form>`);
 };
 const vExos = () => `<section class="bloc"><div class="row sp"><h1>Exercices</h1><button class="pri" data-a="exo:">Nouvel exercice</button></div>${C.MUSCLES.map(([g, ms]) => { const l = [...exos().values()].filter(e => !e.off && ms.includes(e.m1[0])).sort((a, b) => a.n.localeCompare(b.n, 'fr')); return l.length ? `<h2 style="margin-top:28px">${g}</h2><ul class="liste">${l.map(e => `<li><button class="li" data-a="exo:${e.id}"><span>${esc(e.n)}<small>${e.m1.join(', ')}${e.m2?.length ? ' + ' + e.m2.join(', ') : ''}</small></span><span class="mut">Modifier</span></button></li>`).join('')}</ul>` : ''; }).join('')}</section>`;
@@ -497,6 +539,7 @@ const vProgres = () => {
   <div class="kpi">${cleRef(e, h) === 'rm' ? `<div><b>${f(b.rm, 1)} kg</b>meilleur 1RM estimé, ${court(b.d)}</div><div><b>${f(m.max, 2)} kg</b>charge max, ${court(m.d)}</div>` : `<div><b>${f(b.rep, 0)}</b>${M.rep[0].toLowerCase()}, ${court(b.d)}</div>`}<div><b>${h.length}</b>séance${h.length > 1 ? 's' : ''}</div></div>
   <div class="chips" style="margin-top:20px">${Object.entries(M).map(([k, [n]]) => `<button data-a="mes:${k}" aria-pressed="${ui.mes === k}">${n}</button>`).join('')}</div>
   <div class="chart" id="graph"></div>
+  ${(c => c.length ? `<p style="margin-top:12px"><b>Prochaine fois :</b> ${c.map(x => txtSet(x, e.type) + (x.haut ? ' ↑' : '')).join(' · ')}</p>` : '')(C.conseil(h.at(-1).sets, e, seances().find(s => s.id === h.at(-1).id)?.x.find(l => l.e === e.id)?.r, seances().find(s => s.id === h.at(-1).id)?.pc))}
   <details style="margin-top:12px" id="dt-p"><summary>Voir le détail des séances</summary><div class="scroll"><table><thead><tr><th>Date</th><th>Séries</th></tr></thead><tbody>${[...h].reverse().map(p => `<tr><td>${court(p.d)}</td><td>${p.sets.map(q => txtSet(q, e.type)).join(' · ')}</td></tr>`).join('')}</tbody></table></div></details></section>
   <section class="bloc"><h2>Tous tes exercices</h2><ul class="liste">${l.map(o => { const w = C.verdict(o.h, cleRef(o.e, o.h)), [c, t] = VERD[w.v]; return `<li><button class="li" data-a="voirexo:${o.e.id}"><span>${esc(o.e.n)}<small>${o.h.length} séance${o.h.length > 1 ? 's' : ''}, dernière le ${court(o.h.at(-1).d)}</small></span><span class="st ${c}">${t}${w.e != null ? ` ${w.e >= 0 ? '+' : '−'}${f(Math.abs(w.e), 1)} %` : ''}</span></button></li>`; }).join('')}</ul></section>`;
 };
@@ -540,7 +583,7 @@ const repos = s => { finRepos = Date.now() + s * 1000; clearInterval(tRepos); co
 
 /* ---------- Actions ---------- */
 const nouvelle = (n, x, t) => { const s = { k: 's', id: 's-' + uid(), n, d: auj(), t0: Date.now(), on: true, pc: +profil().poids || 70, x, ...(t ? { t } : {}) }; if (put(s.id, s)) { brouillon = clone(s); rendre(); scrollTo(0, 0); } };
-const rempl = (i, j) => { const l = brouillon.x[i], p = setsPrec(l.e, brouillon), a = p[Math.min(j, p.length - 1)], q = l.sets[j]; if (a) { if (q.r == null || q.r === '') q.r = a.r; if ((q.kg == null || q.kg === '') && +a.kg) q.kg = a.kg; } return q; };
+const rempl = (i, j) => { const l = brouillon.x[i], p = setsPrec(l.e, brouillon), c = conseils(l, brouillon), n = Math.min(j, p.length - 1), a = c[n], q = l.sets[j]; if (a) { const libre = q.kg == null || q.kg === ''; if (q.r == null || q.r === '') q.r = libre || +q.kg === a.kg ? a.r : +p[n].r; if (libre && a.kg) q.kg = a.kg; } return q; };
 const confirme = (t, act, mot) => ouvrir(`<div><h2 id="dlg-t">${t}</h2><div class="row"><button class="pri" style="background:var(--bas);color:light-dark(#fff,#1a0505)" data-a="${act}">${mot}</button><button class="sec" data-a="fermer">Annuler</button></div></div>`);
 let aImporter = null;
 window.appli = {
@@ -548,10 +591,11 @@ window.appli = {
   retour: () => { if (dlg.open) { fermer(); return true; } if (brouillon) { A.quitter(); return true; } const c = ui.tab === 'nutrition' ? 'n' : 's', d = SOUS[ui.tab][0][0]; if (ui[c] !== d) { A.sous(d); return true; } if (ui.tab !== 'nutrition') { A.tab('nutrition'); return true; } return false; },
   message: t => toast(t),
   majPrete: () => { $('#maj').hidden = false; },
+  colle: t => { if (!$('#ph-t')) return; const p = C.lirePlat(t); p.err ? toast(p.err) : dlgPlat(p); },
   recu: txt => {
     let d; try { d = JSON.parse(txt); } catch { }
     const o = d?.appli === CLE ? d.docs : null;
-    if (!o || typeof o !== 'object' || Array.isArray(o) || Object.entries(o).some(([id, v]) => !/^(profil|[jprcets]-[\w-]+)$/.test(id) || !v || typeof v !== 'object' || typeof v.k !== 'string')) return toast('Ce fichier n\'est pas une sauvegarde de l\'appli.');
+    if (!o || typeof o !== 'object' || Array.isArray(o) || Object.entries(o).some(([id, v]) => !(/^(profil|[jprcets]-[\w-]+)$/.test(id) || C.EXOS.some(e => e.id === id)) || !v || typeof v !== 'object' || typeof v.k !== 'string')) return toast('Ce fichier n\'est pas une sauvegarde de l\'appli.');
     aImporter = o; const n = k => Object.values(o).filter(v => v.k === k).length;
     confirme(`Remplacer les données de ce téléphone par cette sauvegarde (${n('j')} jours, ${n('s')} séances) ?`, 'importer2', 'Remplacer');
   }
@@ -570,6 +614,7 @@ const A = {
   supp: id => dlgSupp(id ? docs[id] : null), preset: i => { const [n, v, sem] = PRESETS[i]; dlgSupp({ n, v, sem }); }, supplus: () => $('#su-l').insertAdjacentHTML('beforeend', ligneSupp()),
   suppr: id => { put(id, { ...docs[id], fin: auj() }); fermer(); },
   produit: id => dlgProduit(id ? docs[id] : null), base: id => { baseProd = id || null; $('#pr-br').innerHTML = ''; $('#pr-b').value = ''; montrerBase(); }, supprprod: id => { put(id, { ...docs[id], off: true }); fermer(); },
+  photo: dlgPhoto, prise: () => { const v = $('#ph-v'); v.videoWidth ? garderImage(v, v.videoWidth, v.videoHeight) : toast('L\'image arrive, réessaie dans un instant.'); }, galerie: () => $('#ph-f').click(), coller: () => NATIF.coller(),
   scan: scanner, lampe: async () => { const b = $('#sc-l'), on = b.getAttribute('aria-pressed') !== 'true'; try { await flux.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }); b.setAttribute('aria-pressed', on); b.textContent = on ? 'Éteindre' : 'Lampe'; } catch { toast('La lampe ne répond pas.'); } }, magasin, ean: parEan, neufean: e => dlgProduit({ n: '', o: {}, ean: e }), majok: () => { sauver(true); NATIF.appliquer(); }, majver: () => { const r = $('#maj-r').value.trim(); if (!NATIF.depot(r)) return toast('Écris-le sous la forme compte/depot.'); toast(r ? 'Recherche de mise à jour…' : 'Mises à jour coupées'); },
   libre: () => nouvelle('Séance du ' + dateFr(auj(), { weekday: 'long' }), []), lancer: id => { const t = docs[id]; nouvelle(t.n, t.x.map(x => ({ e: x.e, r: x.r, sets: Array.from({ length: Math.max(1, +x.s || 1) }, () => ({})) })), id); },
   reprendre: id => { brouillon = clone(docs[id]); rendre(); scrollTo(0, 0); }, quitter: () => { sauver(true); brouillon = null; rendre(); },
@@ -594,6 +639,13 @@ const A = {
   repos30: () => { finRepos += 30000; }, reposfin: () => { clearInterval(tRepos); $('#repos').hidden = true; }
 };
 const F = {
+  photo: () => { if (!image) return toast('Prends d\'abord une photo.'); NATIF.partager(image.split(',')[1], C.demandePlat($('#ph-t').value.trim(), num($('#ph-g').value), ui.vegan)); },
+  plat: () => {
+    const g = num($('#pl-g').value), k = $('#pl-r').value, id = 'p-' + uid(); if (!(g > 0)) return toast('Indique une quantité.');
+    // Gardé hors de « Mes produits » : il ne sert qu'à cette ligne du journal
+    if (!put(id, { k: 'p', id, n: plat.n, o: {}, x: plat.x, base: null, por: plat.g, off: true, ia: true })) return;
+    majJour(m => { (m[k] ||= []).push({ f: id, g, n: plat.n }); }); fermer(); toast('Ajouté');
+  },
   scan: () => { const c = $('#sc-n').value.replace(/\D/g, ''), e = c.length === 12 ? '0' + c : c; if (![8, 13].includes(e.length) || !window.Scan.cle(e)) return toast('Ce numéro n\'est pas un code-barres valide.'); parEan(e); },
   qte: (id, k, i) => { const g = num($('#qte').value); if (!(g > 0)) return toast('Indique une quantité.'); const l = { f: id, g, n: aliment(id).n }; if (!majJour(m => { m[k] ||= []; i === '' ? m[k].push(l) : m[k][i] = l; })) return; if (i === '') { toast('Ajouté'); dlgAjout(k); } else fermer(); },
   modele: k => { const n = $('#mo-n').value.trim(); if (!n) return; const id = 'r-' + uid(); put(id, { k: 'r', id, n, l: clone(jourDoc(ui.d).m[k]) }); fermer(); toast('Repas gardé'); },
@@ -618,7 +670,7 @@ const F = {
   },
   exo: (id, retour) => {
     const m = n => $$('[data-m]').filter(b => b.dataset.n === String(n)).map(b => b.dataset.m); if (!m(1).length) return toast('Choisis au moins un muscle principal.');
-    id ||= 'e-' + uid(); const e = { k: 'e', id, n: $('#ex-n').value.trim(), type: $('#ex-t').value, m1: m(1), m2: m(2) }; if (!put(id, e)) return; cacheExos = null; if (retour && surChoix) A.prendre(id); else fermer();
+    id ||= 'e-' + uid(); const e = { k: 'e', id, n: $('#ex-n').value.trim(), type: $('#ex-t').value, m1: m(1), m2: m(2), ...(num($('#ex-pas').value) > 0 ? { pas: num($('#ex-pas').value) } : {}) }; if (!put(id, e)) return; cacheExos = null; if (retour && surChoix) A.prendre(id); else fermer();
   }
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const [n, ...a] = b.dataset.a.split(':'); if (n !== 'mus' && n !== 'exo') cacheExos = null; A[n](...a, ...(n === 'mus' ? [null, b] : [])); });
@@ -627,7 +679,7 @@ let tr; document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'rech') { clearTimeout(tr); tr = setTimeout(() => $('#rech') && resultats(), 120); }
   else if (t.id === 'rexo') listeExos();
-  else if (t.id === 'qte') apercu();
+  else if (t.id === 'qte') apercu(); else if (t.id === 'pl-g') apercuDe(plat, num(t.value) || 0);
   else if (t.id === 'pr-b') $('#pr-br').innerHTML = chercher(t.value, 6, false).map(a => liAlim(a, 'base')).join('');
   else if (t.dataset.i && brouillon) { if (t.dataset.i !== 'd' || t.value) brouillon[t.dataset.i] = t.value; sauver(); }
   else if (t.dataset.p && brouillon) { const [i, k] = t.dataset.p.split(':'); brouillon.x[i][k] = k === 's' ? Math.min(20, num(t.value) || 1) : t.value; }
@@ -639,6 +691,7 @@ let tr; document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'px') { ui.exo = t.value; t.blur(); rendre(); } else if (t.id === 'pr-img' && t.files[0]) lirePhoto(t.files[0]);
+  else if (t.id === 'ph-f' && t.files[0]) createImageBitmap(t.files[0]).then(b => $('#ph-i') && garderImage(b, b.width, b.height), () => toast('Cette image n\'a pas pu être lue.'));
   else if (t.dataset.c === 'r' && brouillon) { // répétitions saisies = série faite
     const li = t.closest('.set'), [i, j] = li.dataset.s.split(':'), q = brouillon.x[i].sets[j];
     if (+q.r > 0 && !q.ok) { rempl(+i, +j); q.ok = true; li.classList.add('fait'); const kg = $('[data-c=kg]', li); if (kg && q.kg != null) kg.value = q.kg; $('.chk', li).setAttribute('aria-pressed', 'true'); if (brouillon.on) repos(120); sauver(); }
