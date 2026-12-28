@@ -316,24 +316,35 @@ let flux = null;
 const finScan = () => { flux?.getTracks().forEach(t => t.stop()); flux = null; };
 const scanner = async () => {
   ouvrir(`<form data-f="scan"><h2 id="dlg-t">Scanner un code-barres</h2><div class="viseur"><video id="sc-v" playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video><i></i></div><p id="sc-e" class="sm mut" role="status">Ouverture de l'appareil photo…</p>
-  <label>Ou tape les chiffres sous le code<input id="sc-n" inputmode="numeric" autocomplete="off" maxlength="14"></label><div class="row"><button class="pri">Chercher</button><button type="button" class="sec" data-a="fermer">Annuler</button></div></form>`);
+  <label>Ou tape les chiffres sous le code<input id="sc-n" inputmode="numeric" autocomplete="off" maxlength="14"></label><div class="row"><button class="pri">Chercher</button><button type="button" class="sec" id="sc-l" data-a="lampe" aria-pressed="false" hidden>Lampe</button><button type="button" class="sec" data-a="fermer">Annuler</button></div></form>`);
   const v = $('#sc-v'), dit = t => { const e = $('#sc-e'); if (e) e.textContent = t; };
-  let s; try { s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } }); }
+  let s; try { s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } }); }
   catch (e) { return dit(e?.name === 'NotAllowedError' ? 'L\'appli n\'a pas accès à l\'appareil photo. Autorise-la dans les réglages du téléphone, ou tape les chiffres.' : 'L\'appareil photo ne s\'ouvre pas. Tape les chiffres du code.'); }
   if (!v.isConnected) return s.getTracks().forEach(t => t.stop());
   finScan(); flux = s; v.srcObject = s; await v.play().catch(() => { });
-  try { await s.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch { }
-  dit('Place le code dans le cadre, à 10-15 cm, sans bouger.');
-  const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true }); let avant = null;
+  const piste = s.getVideoTracks()[0], cap = piste.getCapabilities?.() || {}, regle = o => piste.applyConstraints({ advanced: [o] }).catch(() => { });
+  // Zoom x2 : on vise de plus loin, là où la mise au point est nette
+  if (cap.focusMode?.includes('continuous')) await regle({ focusMode: 'continuous' });
+  const zoom = cap.zoom?.max >= 1.5 ? Math.min(2, cap.zoom.max) : 1; if (zoom > 1) await regle({ zoom });
+  if (cap.torch && $('#sc-l')) $('#sc-l').hidden = false;
+  dit('Tiens le paquet à environ 20 cm, code dans le cadre.');
+  // Le lecteur d'Android, s'il existe, travaille en parallèle : il peut être long à démarrer
+  let natif = null, duNatif = null; window.BarcodeDetector?.getSupportedFormats().then(l => { if (l.includes('ean_13')) natif = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a'] }); }).catch(() => { });
+  let occupeN = false; const demande = async () => { occupeN = true; try { duNatif = (await natif.detect(await createImageBitmap(cv))).map(x => x.rawValue.length === 12 ? '0' + x.rawValue : x.rawValue).find(x => /^(\d{8}|\d{13})$/.test(x) && window.Scan.cle(x)) || null; } catch { natif = null; } occupeN = false; };
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true }), lus = {}, deb = Date.now(); let aide = false;
   const tour = () => {
     if (!v.isConnected || flux !== s) { s.getTracks().forEach(t => t.stop()); return; }
     if (v.videoWidth && !document.hidden) {
-      const k = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight)); cv.width = v.videoWidth * k; cv.height = v.videoHeight * k; cx.drawImage(v, 0, 0, cv.width, cv.height);
-      const c = window.Scan.image(cx.getImageData(0, 0, cv.width, cv.height));
-      if (c && c === avant) { finScan(); navigator.vibrate?.(60); return parEan(c); } // même code lu deux fois
-      if (c) avant = c;
+      // Seulement la partie visible à l'écran, en pleine résolution
+      const vw = v.videoWidth, vh = v.videoHeight, l = Math.min(vw, vh * 4 / 3), h = l * 3 / 4, k = Math.min(1, 1280 / l);
+      cv.width = l * k; cv.height = h * k; cx.drawImage(v, (vw - l) / 2, (vh - h) / 2, l, h, 0, 0, cv.width, cv.height);
+      let c = window.Scan.image(cx.getImageData(0, 0, cv.width, cv.height));
+      if (!c && duNatif) c = duNatif; duNatif = null;
+      if (natif && !occupeN) demande();
+      if (c && (lus[c] = (lus[c] || 0) + 1) >= 2) { finScan(); navigator.vibrate?.(60); return parEan(c); } // même code lu deux fois
+      if (!aide && Date.now() - deb > 7000) { aide = true; dit('Rien lu pour l\'instant. Recule un peu jusqu\'à voir les barres nettes, évite les reflets' + (cap.torch ? ', ou allume la lampe' : '') + `. (Image ${vw} × ${vh}, zoom ${zoom}${natif ? ', lecteur Android' : ''})`); }
     }
-    setTimeout(tour, 90);
+    setTimeout(tour, 60);
   };
   tour();
 };
@@ -559,7 +570,7 @@ const A = {
   supp: id => dlgSupp(id ? docs[id] : null), preset: i => { const [n, v, sem] = PRESETS[i]; dlgSupp({ n, v, sem }); }, supplus: () => $('#su-l').insertAdjacentHTML('beforeend', ligneSupp()),
   suppr: id => { put(id, { ...docs[id], fin: auj() }); fermer(); },
   produit: id => dlgProduit(id ? docs[id] : null), base: id => { baseProd = id || null; $('#pr-br').innerHTML = ''; $('#pr-b').value = ''; montrerBase(); }, supprprod: id => { put(id, { ...docs[id], off: true }); fermer(); },
-  scan: scanner, magasin, ean: parEan, neufean: e => dlgProduit({ n: '', o: {}, ean: e }), majok: () => { sauver(true); NATIF.appliquer(); }, majver: () => { const r = $('#maj-r').value.trim(); if (!NATIF.depot(r)) return toast('Écris-le sous la forme compte/depot.'); toast(r ? 'Recherche de mise à jour…' : 'Mises à jour coupées'); },
+  scan: scanner, lampe: async () => { const b = $('#sc-l'), on = b.getAttribute('aria-pressed') !== 'true'; try { await flux.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }); b.setAttribute('aria-pressed', on); b.textContent = on ? 'Éteindre' : 'Lampe'; } catch { toast('La lampe ne répond pas.'); } }, magasin, ean: parEan, neufean: e => dlgProduit({ n: '', o: {}, ean: e }), majok: () => { sauver(true); NATIF.appliquer(); }, majver: () => { const r = $('#maj-r').value.trim(); if (!NATIF.depot(r)) return toast('Écris-le sous la forme compte/depot.'); toast(r ? 'Recherche de mise à jour…' : 'Mises à jour coupées'); },
   libre: () => nouvelle('Séance du ' + dateFr(auj(), { weekday: 'long' }), []), lancer: id => { const t = docs[id]; nouvelle(t.n, t.x.map(x => ({ e: x.e, r: x.r, sets: Array.from({ length: Math.max(1, +x.s || 1) }, () => ({})) })), id); },
   reprendre: id => { brouillon = clone(docs[id]); rendre(); scrollTo(0, 0); }, quitter: () => { sauver(true); brouillon = null; rendre(); },
   finir: () => {
