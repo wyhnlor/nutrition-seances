@@ -140,7 +140,7 @@ const CONSEIL = {
 const ETATS = { bas: 'Insuffisant', juste: 'Un peu juste', flou: 'Donnée incertaine', ok: 'Couvert', haut: 'Trop élevé' };
 
 /* ---------- État de l'écran ---------- */
-let ui = { tab: 'nutrition', n: 'journal', s: 'seances', d: auj(), per: 1, filtre: 'tous', sem: C.lundi(auj()), exo: null, mes: 'rm', grp: 'Jambes', vegan: true, mois: auj().slice(0, 8) + '01' };
+let ui = { tab: 'nutrition', n: 'journal', s: 'seances', d: auj(), per: 1, filtre: 'tous', sem: C.lundi(auj()), exo: null, pvue: 'tous', pper: 90, ptri: '', psel: null, ppt: null, mes: 'rm', grp: 'Jambes', vegan: true, mois: auj().slice(0, 8) + '01' };
 let brouillon = null; // séance ou programme ouvert dans l'éditeur
 let vivant = null;    // ResizeObserver du graphique
 const SOUS = { nutrition: [['journal', 'Journal'], ['bilan', 'Bilan vitamines'], ['supp', 'Compléments'], ['produits', 'Mes produits']], seances: [['seances', 'Séances'], ['progres', 'Progression'], ['volume', 'Volume'], ['exos', 'Exercices']] };
@@ -778,13 +778,68 @@ const mesures = e => e.type === 's' ? { rep: ['Durée max', 's'] } : MES;
 const cleRef = (e, h) => e.type === 's' || !h.some(p => p.max > 0) ? 'rep' : 'rm';
 const VERD = { hausse: ['ok', 'Tu progresses'], plat: ['juste', 'Tu stagnes'], baisse: ['bas', 'En baisse'], attente: ['flou', 'Trop tôt'] };
 const suivis = () => { const s = seances(), ids = [...new Set(s.filter(x => !x.on).flatMap(x => x.x.map(l => l.e)))]; return ids.map(id => exo(id)).filter(Boolean).map(e => ({ e, h: C.histo(s, e) })).filter(o => o.h.length); };
+// Vue d'ensemble : une ligne par exercice, en % depuis sa première séance de la période
+const COUL = { hausse: 'var(--ok)', plat: 'var(--juste)', baisse: 'var(--bas)', attente: 'var(--flou)' };
+const signe = (x, d = 1) => (Math.abs(x) < .05 ? '' : x > 0 ? '+' : '−') + f(Math.abs(x), d) + ' %';
+const lignesTous = () => suivis().map(({ e, h }) => {
+  const c = cleRef(e, h), de = ui.pper ? C.plus(auj(), -ui.pper) : '', p = h.filter(q => q.d >= de && q[c] > 0), b = p[0]?.[c];
+  return { e, c, n: h.length, v: C.verdict(h, c), p: p.map(q => ({ d: q.d, t: C.jour(q.d).getTime(), x: q[c], y: (q[c] / b - 1) * 100 })) };
+});
+const montreTous = l => l.filter(o => o.p.length > 1 && (!ui.ptri || o.v.v === ui.ptri));
+const vTous = onglets => {
+  const l = lignesTous(), nb = k => l.filter(o => o.v.v === k).length, juges = l.length - nb('attente'), vus = montreTous(l), sel = vus.find(o => o.e.id === ui.psel), seuls = l.filter(o => o.p.length === 1).length;
+  const u = o => o.c === 'rm' ? 'kg' : mesures(o.e)[o.c][1], txt = (o, x) => f(x, o.c === 'rm' ? 1 : 0) + ' ' + u(o), pt = sel && (sel.p[ui.ppt] || sel.p.at(-1));
+  const carte = !vus.length ? '' : sel ? `<div class="carte" id="psel"><div class="row sp"><h3>${esc(sel.e.n)}</h3><button class="ico" data-a="psel:" aria-label="Ne plus sélectionner">×</button></div>
+    <p><span class="st ${VERD[sel.v.v][0]}">${VERD[sel.v.v][1]}</span></p>
+    <p style="margin-top:8px"><b>${signe(sel.p.at(-1).y)}</b> sur la période : ${txt(sel, sel.p[0].x)} le ${court(sel.p[0].d)}, ${txt(sel, sel.p.at(-1).x)} le ${court(sel.p.at(-1).d)}${sel.c === 'rm' ? ' (1RM estimé)' : ''}.</p>
+    ${pt !== sel.p.at(-1) && pt !== sel.p[0] ? `<p class="mut">Point touché : ${txt(sel, pt.x)} le ${court(pt.d)} (${signe(pt.y)}).</p>` : ''}
+    <div class="row" style="margin-top:12px"><button class="sec" data-a="voirexo:${sel.e.id}">Voir cet exercice en détail</button></div></div>` : '<p class="carte" id="psel">Touche une ligne pour voir de quel exercice il s\'agit.</p>';
+  const ordre = { baisse: 0, plat: 1, hausse: 2, attente: 3 };
+  return `<section class="bloc">${onglets}<h1 style="margin-top:20px">${juges ? `${nb('hausse')} exercice${nb('hausse') > 1 ? 's' : ''} en hausse sur ${juges}` : 'Encore trop tôt pour juger la tendance'}</h1>
+  <p class="mut" style="margin:8px 0 16px">${juges ? 'Tendance récente : tes dernières séances comparées aux précédentes.' : 'Il faut 4 séances sur un même exercice.'}</p>
+  <div class="chips">${[[30, '1 mois'], [90, '3 mois'], [180, '6 mois'], [0, 'Tout']].map(([k, n]) => `<button data-a="pper:${k}" aria-pressed="${ui.pper === k}">${n}</button>`).join('')}</div>
+  <div class="chips" style="margin-top:8px"><button data-a="ptri:" aria-pressed="${!ui.ptri}">Tous · ${l.length}</button>${[['hausse', 'En hausse'], ['plat', 'Stables'], ['baisse', 'En baisse'], ['attente', 'Trop tôt']].filter(([k]) => nb(k)).map(([k, n]) => `<button data-a="ptri:${k}" aria-pressed="${ui.ptri === k}"><i class="ptx" style="background:${COUL[k]}"></i>${n} · ${nb(k)}</button>`).join('')}</div>
+  ${vus.length ? '<div class="chart tous" id="gtous"></div>' : `<p class="vide">${l.some(o => o.p.length > 1) ? 'Aucun exercice de ce type sur la période.' : 'Il faut au moins deux séances du même exercice sur la période pour tracer une ligne.'}</p>`}
+  ${carte}
+  <p class="sm mut" style="margin-top:12px">Chaque ligne part de 0 % à la première séance de la période. Au-dessus, tu es plus fort qu'au départ ; en dessous, moins.${seuls ? ` ${seuls} exercice${seuls > 1 ? 's' : ''} avec une seule séance : pas encore de ligne.` : ''}</p></section>
+  <section class="bloc"><h2>Tous tes exercices</h2><ul class="liste">${l.filter(o => !ui.ptri || o.v.v === ui.ptri).sort((a, b) => ordre[a.v.v] - ordre[b.v.v] || (a.v.e || 0) - (b.v.e || 0)).map(o => `<li><button class="li" data-a="${o.p.length > 1 ? 'psel' : 'voirexo'}:${o.e.id}" ${o === sel ? 'aria-current="true"' : ''}><span>${esc(o.e.n)}<small>${o.p.length > 1 ? signe(o.p.at(-1).y) + ' sur la période' : o.p.length ? 'une séance sur la période' : 'aucune séance sur la période'}</small></span><span class="st ${VERD[o.v.v][0]}">${VERD[o.v.v][1]}</span></button></li>`).join('')}</ul></section>`;
+};
+const tracerTous = box => {
+  const l = montreTous(lignesTous()); if (!l.length) return;
+  const dessin = () => {
+    const W = box.clientWidth, H = box.clientHeight; if (!W) return;
+    const tt = l.flatMap(o => o.p.map(p => p.t)), yy = l.flatMap(o => o.p.map(p => p.y)), t0 = Math.min(...tt), t1 = Math.max(...tt), hi = Math.max(5, ...yy), lo = Math.min(-5, ...yy), st = [5, 10, 20, 25, 50, 100, 200, 500].find(s => (hi - lo) / s <= 6) || 1000;
+    const y0 = Math.floor(lo / st) * st, y1 = Math.ceil(hi / st) * st, g = 52, d = 14, ht = 14, bs = 28, X = t => t1 === t0 ? (g + W - d) / 2 : g + 6 + (t - t0) / (t1 - t0) * (W - g - d - 12), Y = v => H - bs - (v - y0) / (y1 - y0) * (H - bs - ht);
+    let s = ''; for (let v = y0; v <= y1; v += st) s += `<line x1="${g}" x2="${W - d}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--${v ? 'line' : 'mut'})"/><text x="${g - 8}" y="${Y(v) + 4}" text-anchor="end">${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} %</text>`;
+    const nx = t1 === t0 ? 1 : Math.min(4, Math.floor((W - g) / 84)), jours = [...new Set(Array.from({ length: nx }, (_, i) => C.iso(new Date(nx === 1 ? t0 : t0 + (t1 - t0) * i / (nx - 1)))))];
+    jours.forEach((j, i) => s += `<text x="${X(Math.min(t1, Math.max(t0, C.jour(j).getTime())))}" y="${H - 6}" text-anchor="${jours.length === 1 ? 'middle' : i === 0 ? 'start' : i === jours.length - 1 ? 'end' : 'middle'}">${esc(court(j))}</text>`);
+    const sel = l.find(o => o.e.id === ui.psel), tr = o => `<polyline points="${o.p.map(p => X(p.t).toFixed(1) + ',' + Y(p.y).toFixed(1)).join(' ')}" fill="none" stroke="${COUL[o.v.v]}" stroke-width="${o === sel ? 4 : 2}" stroke-linejoin="round" stroke-linecap="round" opacity="${!sel || o === sel ? 1 : .25}"/>`;
+    l.filter(o => o !== sel).forEach(o => { const p = o.p.at(-1); s += tr(o) + `<circle cx="${X(p.t)}" cy="${Y(p.y)}" r="4" fill="${COUL[o.v.v]}" stroke="var(--bg)" stroke-width="2" opacity="${sel ? .25 : 1}"/>`; });
+    if (sel) s += tr(sel) + sel.p.map((p, i) => `<circle cx="${X(p.t)}" cy="${Y(p.y)}" r="${i === ui.ppt ? 8 : 5}" fill="${COUL[sel.v.v]}" stroke="var(--bg)" stroke-width="2"/>`).join('');
+    box.innerHTML = `<svg role="img" aria-label="Évolution de ${l.length} exercices en pourcentage${sel ? ', sélection : ' + esc(sel.e.n) : ''}. La liste sous le graphique donne les mêmes chiffres.">${s}</svg>`;
+    // Toucher : la ligne la plus proche ; retoucher au même endroit passe à la suivante si plusieurs se croisent
+    box.onclick = ev => {
+      const r = box.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+      const dist = o => Math.min(...o.p.slice(1).map((q, i) => { const a = o.p[i], ax = X(a.t), ay = Y(a.y), dx = X(q.t) - ax, dy = Y(q.y) - ay, k = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(ax + k * dx - x, ay + k * dy - y); }));
+      const pres = l.map(o => ({ o, z: dist(o) })).sort((a, b) => a.z - b.z), tas = pres.filter(q => q.z <= Math.max(12, pres[0].z + 6)), i = tas.findIndex(q => q.o.e.id === ui.psel), meme = box.der && Math.hypot(box.der[0] - x, box.der[1] - y) < 14;
+      if (pres[0].z > 48) { ui.psel = ui.ppt = null; } else {
+        const o = i < 0 ? pres[0].o : meme || tas.length === 1 ? tas[(i + 1) % tas.length].o : pres[0].o; let k = 0; o.p.forEach((p, n) => { if (Math.hypot(X(p.t) - x, Y(p.y) - y) < Math.hypot(X(o.p[k].t) - x, Y(o.p[k].y) - y)) k = n; });
+        ui.psel = o.e.id; ui.ppt = k;
+      }
+      const yy = scrollY; rendre(); scrollTo(0, yy); const n = $('#gtous'); if (n) n.der = [x, y];
+    };
+  };
+  vivant = new ResizeObserver(dessin); vivant.observe(box); dessin();
+};
 const vProgres = () => {
   const l = suivis(); if (!l.length) return '<section class="bloc"><h1>Ta progression, exercice par exercice</h1><p style="margin:12px 0 20px;max-width:60ch">Termine une première séance pour voir tes courbes. À partir de quatre séances sur un même exercice, l\'appli te dit si tu progresses ou si tu stagnes.</p><button class="pri" data-a="sous:seances">Commencer une séance</button></section>';
+  const onglets = `<div class="chips">${[['tous', 'Tous les exercices'], ['un', 'Un exercice']].map(([k, n]) => `<button data-a="pvue:${k}" aria-pressed="${ui.pvue === k}">${n}</button>`).join('')}</div>`;
+  if (ui.pvue === 'tous') return vTous(onglets);
   const cur = l.find(o => o.e.id === ui.exo) || l[0]; ui.exo = cur.e.id;
   const { e, h } = cur, M = mesures(e); if (!M[ui.mes]) ui.mes = Object.keys(M)[0];
   const v = C.verdict(h, cleRef(e, h)), best = k => h.reduce((a, p) => p[k] > a[k] ? p : a), b = best(cleRef(e, h)), m = best('max');
   const phrase = v.v === 'attente' ? `Encore ${v.n} séance${v.n > 1 ? 's' : ''} pour juger la tendance` : VERD[v.v][1] + (Math.abs(v.e) < .05 ? '' : ` : ${v.e >= 0 ? '+' : '−'}${f(Math.abs(v.e), 1)} %`);
-  return `<section class="bloc"><label>Exercice<select id="px">${l.map(o => `<option value="${o.e.id}" ${o.e.id === e.id ? 'selected' : ''}>${esc(o.e.n)}</option>`).join('')}</select></label>
+  return `<section class="bloc">${onglets}<label style="margin-top:16px">Exercice<select id="px">${l.map(o => `<option value="${o.e.id}" ${o.e.id === e.id ? 'selected' : ''}>${esc(o.e.n)}</option>`).join('')}</select></label>
   <h1 style="margin-top:20px">${phrase}</h1><p class="mut" style="margin:8px 0 18px">${v.v === 'attente' ? '' : 'Moyenne de tes dernières séances comparée aux précédentes. '}${v.v === 'plat' ? 'Pistes : ajoute une répétition avant d\'ajouter du poids, une série par semaine, ou vérifie sommeil et calories.' : v.v === 'baisse' ? 'Fatigue ou manque de calories ? Une semaine allégée peut relancer.' : ''}</p>
   <div class="kpi">${cleRef(e, h) === 'rm' ? `<div><b>${f(b.rm, 1)} kg</b>meilleur 1RM estimé, ${court(b.d)}</div><div><b>${f(m.max, 2)} kg</b>charge max, ${court(m.d)}</div>` : `<div><b>${f(b.rep, 0)}</b>${M.rep[0].toLowerCase()}, ${court(b.d)}</div>`}<div><b>${h.length}</b>séance${h.length > 1 ? 's' : ''}</div></div>
   <div class="chips" style="margin-top:20px">${Object.entries(M).map(([k, [n]]) => `<button data-a="mes:${k}" aria-pressed="${ui.mes === k}">${n}</button>`).join('')}</div>
@@ -812,7 +867,7 @@ const tracer = (box, pts, u, colonnes) => {
   };
   vivant = new ResizeObserver(dessin); vivant.observe(box);
 };
-const tracerProgres = () => { const b = $('#graph'); if (!b) return; const e = exo(ui.exo), h = C.histo(seances(), e); tracer(b, h.map(p => ({ v: p[ui.mes], t: C.jour(p.d).getTime(), l: court(p.d) })), mesures(e)[ui.mes][1]); };
+const tracerProgres = () => { const g = $('#gtous'); if (g) return tracerTous(g); const b = $('#graph'); if (!b) return; const e = exo(ui.exo), h = C.histo(seances(), e); tracer(b, h.map(p => ({ v: p[ui.mes], t: C.jour(p.d).getTime(), l: court(p.d) })), mesures(e)[ui.mes][1]); };
 
 /* ---------- Volume ---------- */
 const volSem = l => C.volume(seances(), exo, l, C.plus(l, 6));
@@ -947,7 +1002,7 @@ const A = {
   enprog: () => { const s = brouillon, t = { k: 't', id: 't-' + uid(), n: s.n, x: s.x.map(l => ({ e: l.e, s: l.sets.length || 1, r: l.r || '8-12' })) }; if (put(t.id, t)) { if (!docs[s.t]) { s.t = t.id; sauver(); } toast('Programme gardé : tu peux le renommer depuis Séances.'); } },
   exo: id => dlgEditExo(id ? exo(id) : null, !!surChoix && dlg.open), exosuppr: id => { cacheExos = null; put(id, { ...clone(exo(id)), k: 'e', off: true }); cacheExos = null; fermer(); },
   mus: (_, b) => { const n = (+b.dataset.n + 1) % 3; b.dataset.n = n; b.setAttribute('aria-pressed', n > 0); b.textContent = b.dataset.m + ['', ' · principal', ' · secondaire'][n]; },
-  mes: k => { ui.mes = k; rendre(); }, voirexo: id => { ui.exo = id; rendre(); scrollTo(0, 0); }, sem: n => { ui.sem = C.plus(ui.sem, +n); rendre(); }, grp: g => { ui.grp = g; rendre(); },
+  mes: k => { ui.mes = k; rendre(); }, pvue: k => { ui.pvue = k; rendre(); }, pper: n => { ui.pper = +n; ui.ppt = null; rendre(); }, ptri: k => { ui.ptri = k; ui.ppt = null; rendre(); }, psel: id => { ui.psel = id || null; ui.ppt = null; rendre(); if (id) $('#gtous')?.scrollIntoView({ block: 'center' }); }, voirexo: id => { ui.pvue = 'un'; ui.exo = id; rendre(); scrollTo(0, 0); }, sem: n => { ui.sem = C.plus(ui.sem, +n); rendre(); }, grp: g => { ui.grp = g; rendre(); },
   xmodif: i => dlgLigne(+i), dyn: () => { reglage({ dyn: profil().dyn === false }); rendre(); toast(profil().dyn === false ? 'Objectif en direct coupé' : 'Objectif en direct activé'); },
   reglerepos: dlgRepos, minuteurtel: () => { const s = (num($('#rp-m').value) || 0) * 60 + (num($('#rp-s').value) || 0); if (s > 0) NATIF.minuteurTel(Math.round(s), 'Repos'); },
   repos30: () => { finRepos = Math.max(finRepos, Date.now()) + 30000; if (SONNE) NATIF.repos(finRepos, ''); }, reposfin: () => { clearInterval(tRepos); finRepos = 0; if (SONNE) NATIF.reposStop(); $('#repos').hidden = true; }
