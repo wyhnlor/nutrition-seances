@@ -140,7 +140,7 @@ const CONSEIL = {
 const ETATS = { bas: 'Insuffisant', juste: 'Un peu juste', flou: 'Donnée incertaine', ok: 'Couvert', haut: 'Trop élevé' };
 
 /* ---------- État de l'écran ---------- */
-let ui = { tab: 'nutrition', n: 'journal', s: 'seances', d: auj(), per: 7, filtre: 'tous', sem: C.lundi(auj()), exo: null, mes: 'rm', grp: 'Jambes', vegan: true, mois: auj().slice(0, 8) + '01' };
+let ui = { tab: 'nutrition', n: 'journal', s: 'seances', d: auj(), per: 1, filtre: 'tous', sem: C.lundi(auj()), exo: null, mes: 'rm', grp: 'Jambes', vegan: true, mois: auj().slice(0, 8) + '01' };
 let brouillon = null; // séance ou programme ouvert dans l'éditeur
 let vivant = null;    // ResizeObserver du graphique
 const SOUS = { nutrition: [['journal', 'Journal'], ['bilan', 'Bilan vitamines'], ['supp', 'Compléments'], ['produits', 'Mes produits']], seances: [['seances', 'Séances'], ['progres', 'Progression'], ['volume', 'Volume'], ['exos', 'Exercices']] };
@@ -183,9 +183,10 @@ const vProteines = (j, cible) => {
   <div class="prots">${l.map(x => `<div><div class="row sp"><span>${x.n}</span><b>${f(x.v, 0)} g</b></div><div class="jp"><i style="width:${x.v / max * 100}%"></i>${x.moy ? `<u style="left:${Math.min(99.5, x.moy / max * 100)}%"></u>` : ''}</div>${x.moy == null ? '' : `<span class="sm mut">En moyenne ${f(x.moy, 0)} g</span>`}</div>`).join('')}</div>
   <p class="sm mut" style="margin-top:14px">${l.some(x => x.moy) ? 'Le trait marque ta moyenne sur les 7 jours d\'avant. ' : ''}Répartie en quatre, ta cible ferait ${f(cible / 4, 0)} g par repas.</p></section>`;
 };
+const nomJour = d => d === auj() ? 'Aujourd\'hui' : d === C.plus(auj(), -1) ? 'Hier' : dateFr(d, { weekday: 'short', day: 'numeric', month: 'short' });
 const vJournal = () => {
   const j = jourDoc(ui.d), v = total(ui.d), T = C.cibles(profil()), I = C.IX, kc = v[0], reste = T.kcal.t - kc, tour = 2 * Math.PI * 86;
-  const lbl = ui.d === auj() ? 'Aujourd\'hui' : ui.d === C.plus(auj(), -1) ? 'Hier' : dateFr(ui.d, { weekday: 'short', day: 'numeric', month: 'short' });
+  const lbl = nomJour(ui.d);
   const hier = REPAS.filter(([k]) => jourDoc(C.plus(ui.d, -1)).m[k]?.length).map(([k]) => k);
   return `<section class="band"><div class="in">
     <div class="row date"><button class="ico" data-a="date:-1" aria-label="Jour précédent">‹</button><b>${lbl}</b><button class="ico" data-a="date:1" aria-label="Jour suivant">›</button>${ui.d !== auj() ? '<button class="sec" data-a="date:0">Aujourd\'hui</button>' : ''}</div>
@@ -280,26 +281,31 @@ const joursPleins = per => {
   return { out, notes };
 };
 const vBilan = () => {
-  const { out, notes } = joursPleins(ui.per), b = C.bilan(out, supps(), profil());
+  const un = ui.per === 1, cours = un && ui.d === auj(), lj = un ? lignesDe(jourDoc(ui.d)) : [];
+  const { out, notes } = un ? { out: lj.length ? [{ date: ui.d, lignes: lj }] : [], notes: lj.length ? 1 : 0 } : joursPleins(ui.per), b = C.bilan(out, supps(), profil());
   const manque = b.filter(x => x.st === 'bas' || x.st === 'juste'), bas = b.filter(x => x.st === 'bas');
   const ordre = { bas: 0, juste: 1, haut: 2, flou: 3, ok: 4 };
   const vu = b.filter(x => ui.filtre === 'tous' || (ui.filtre === 'vegan' ? x.veg : x.f === ui.filtre)).sort((x, y) => ordre[x.st] - ordre[y.st] || x.pct - y.pct);
-  const chips = `<div class="chips">${[7, 14, 30].map(p => `<button data-a="per:${p}" aria-pressed="${ui.per === p}">${p} jours</button>`).join('')}</div>`;
+  const chips = `<div class="chips">${[1, 7, 14, 30].map(p => `<button data-a="per:${p}" aria-pressed="${ui.per === p}">${p === 1 ? 'Jour' : p + ' jours'}</button>`).join('')}</div>`;
+  const nav = un ? `<div class="row date" style="margin-top:14px"><button class="ico" data-a="date:-1" aria-label="Jour précédent">‹</button><b>${nomJour(ui.d)}</b><button class="ico" data-a="date:1" aria-label="Jour suivant" ${ui.d >= auj() ? 'disabled' : ''}>›</button>${cours ? '' : '<button class="sec" data-a="date:0">Aujourd\'hui</button>'}</div>` : '';
+  if (un && !out.length) return `<section class="bloc"><h1>Tes apports en vitamines et minéraux</h1><div style="margin-top:16px">${chips}</div>${nav}<p style="margin:12px 0 20px">Rien n'est noté ce jour-là.</p><button class="pri" data-a="sous:journal">Aller au journal</button></section>`;
   if (!out.length) return `<section class="bloc"><h1>Tes apports en vitamines et minéraux</h1><p style="margin:12px 0 20px;max-width:60ch">${notes ? 'Tes journées notées sont encore trop incomplètes : il en faut au moins une qui atteigne la moitié de ta cible de calories.' : 'Note au moins une journée complète dans le journal. Le bilan devient vraiment parlant après 5 à 7 jours.'}</p><div class="row"><button class="pri" data-a="sous:journal">Aller au journal</button>${chips}</div></section>`;
-  const titre = !manque.length ? 'Aucun manque net sur la période' : bas.length ? `${bas.length} apport${bas.length > 1 ? 's' : ''} insuffisant${bas.length > 1 ? 's' : ''} sur ${b.length} suivis` : `${manque.length} apport${manque.length > 1 ? 's' : ''} un peu juste${manque.length > 1 ? 's' : ''}`;
+  const ok = b.filter(x => !x.max && x.st === 'ok').length, suivis = b.filter(x => !x.max).length;
+  const titre = un ? `${ok} apport${ok > 1 ? 's' : ''} couvert${ok > 1 ? 's' : ''} sur ${suivis}` : !manque.length ? 'Aucun manque net sur la période' : bas.length ? `${bas.length} apport${bas.length > 1 ? 's' : ''} insuffisant${bas.length > 1 ? 's' : ''} sur ${b.length} suivis` : `${manque.length} apport${manque.length > 1 ? 's' : ''} un peu juste${manque.length > 1 ? 's' : ''}`;
   return `<section class="bloc"><h1>${titre}</h1>
-  <p style="margin:12px 0 18px;max-width:65ch">${bas.length ? `En moyenne, il te manque surtout : <b>${bas.slice(0, 5).map(x => x.n[0].toLowerCase() + x.n.slice(1)).join(', ')}</b>. ` : ''}Moyenne sur ${out.length} journée${out.length > 1 ? 's' : ''} complète${out.length > 1 ? 's' : ''}${notes > out.length ? ` (${notes - out.length} trop peu remplie${notes - out.length > 1 ? 's' : ''}, ignorée${notes - out.length > 1 ? 's' : ''})` : ''}.${out.length < 5 ? ' C\'est encore peu : attends 5 jours avant d\'en tirer des conclusions.' : ''}</p>
-  <div class="row sp">${chips}<div class="chips">${[['tous', 'Tout'], ['vegan', 'Clés en vegan'], ['v', 'Vitamines'], ['o', 'Minéraux']].map(([k, n]) => `<button data-a="filtre:${k}" aria-pressed="${ui.filtre === k}">${n}</button>`).join('')}</div></div>
+  ${un ? `<p style="margin:12px 0 18px;max-width:65ch">${bas.length ? `${cours ? 'Pour l\'instant, il' : 'Il'} ${cours ? 'te manque' : 't\'a manqué'} surtout : <b>${bas.slice(0, 5).map(x => x.n[0].toLowerCase() + x.n.slice(1)).join(', ')}</b>. ` : ''}${f(C.somme(lj).kcal, 0)} kcal notées sur ${f(C.kcalCible(profil()), 0)}.${cours ? ' La journée n\'est pas finie : ces chiffres montent à chaque repas noté.' : ''} Un seul jour bas n'est pas grave, c'est la moyenne sur 7 jours qui compte.</p>` : `<p style="margin:12px 0 18px;max-width:65ch">${bas.length ? `En moyenne, il te manque surtout : <b>${bas.slice(0, 5).map(x => x.n[0].toLowerCase() + x.n.slice(1)).join(', ')}</b>. ` : ''}Moyenne sur ${out.length} journée${out.length > 1 ? 's' : ''} complète${out.length > 1 ? 's' : ''}${notes > out.length ? ` (${notes - out.length} trop peu remplie${notes - out.length > 1 ? 's' : ''}, ignorée${notes - out.length > 1 ? 's' : ''})` : ''}.${out.length < 5 ? ' C\'est encore peu : attends 5 jours avant d\'en tirer des conclusions.' : ''}</p>`}
+  <div class="row sp">${chips}<div class="chips">${[['tous', 'Tout'], ['vegan', 'Clés en vegan'], ['v', 'Vitamines'], ['o', 'Minéraux']].map(([k, n]) => `<button data-a="filtre:${k}" aria-pressed="${ui.filtre === k}">${n}</button>`).join('')}</div></div>${nav}
   <p class="sm mut" style="margin:16px 0 6px">Le trait vertical marque 100 % de la cible. Touche une ligne pour voir quoi faire.</p>
   ${vu.map(x => ligneBilan(x, out)).join('')}</section>`;
 };
-const ligneBilan = (x, jours) => `<details class="n ${x.st}" id="n-${x.k}"><summary><span><b>${x.n}</b><span class="sm mut">${f(x.lo)} ${x.max ? 'sur max' : '/'} ${f(x.t ?? x.max)} ${x.u}</span></span><span class="jauge" title="${f(x.pct * 100, 0)} %"><i style="width:${Math.min(100, x.pct * 66.6)}%"></i></span><span class="st">${ETATS[x.st]}</span></summary><div class="corps">
+const ligneBilan = (x, jours) => `<details class="n ${x.st}" id="n-${x.k}"><summary><span><b>${x.n}</b><span class="sm mut">${f(x.lo)} ${x.max ? 'sur max' : '/'} ${f(x.t ?? x.max)} ${x.u}</span></span><span class="jauge" title="${f(x.pct * 100, 0)} %"><i style="width:${Math.min(100, x.pct * 66.6)}%"></i></span><span class="st">${x.st === 'bas' && ui.per === 1 && ui.d === auj() ? 'À compléter' : ETATS[x.st]}</span></summary><div class="corps">
+  ${!x.max && x.lo < x.t ? `<p><b>Il ${ui.per === 1 ? ui.d === auj() ? 'te manque encore' : 't\'a manqué' : 'te manque en moyenne'} ${f(x.t - x.lo)} ${x.u}${ui.per === 1 ? '' : ' par jour'}.</b></p>` : ''}
   <p>${CONSEIL[x.k] || ''}</p>
   ${x.st === 'flou' ? `<p class="mut">${x.miss > .05 ? `La valeur manque dans la table pour des aliments qui font ${f(x.miss * 100, 0)} % de tes calories. ` : ''}${x.hi > x.lo * 1.1 ? `Certains aliments sont sous le seuil de mesure : ton apport réel est entre ${f(x.lo)} et ${f(x.hi)} ${x.u}. ` : ''}Impossible de conclure à un manque.</p>` : ''}
   ${x.st === 'haut' && x.ul ? `<p>La limite de sécurité est de ${f(x.ul)} ${x.u} par jour. Vérifie tes compléments.</p>` : ''}
   ${x.sup ? `<p class="mut">Dont ${f(x.sup)} ${x.u} venant de tes compléments${x.k === 'b12' ? ' (équivalent réellement absorbable)' : ''}.</p>` : ''}
-  ${(s => s.length ? `<p><b>Tes principales sources :</b> ${s.map(([n, q]) => `${esc(n)} (${f(q)} ${x.u}/j)`).join(', ')}.</p>` : '')(sources(x.i, jours))}
-  ${!x.max && !['b12', 'd', 'i', 'epa'].includes(x.k) && x.st !== 'haut' ? `<div><b>Pour en ajouter</b><ul class="liste">${idees(x.k).map(o => `<li><button class="li" data-a="idee:${o.a.id}:${o.g}"><span>${esc(o.a.n)}<small>${o.p ? o.p + ', ' : ''}${o.g} g${o.c ? ` (${o.c} g cuit)` : ''} · +${f(o.q)} ${x.u}</small></span><span class="plus">Ajouter</span></button></li>`).join('')}</ul></div>` : ''}
+  ${(s => s.length ? `<p><b>Tes principales sources :</b> ${s.map(([n, q]) => `${esc(n)} (${f(q)} ${x.u}${ui.per === 1 ? '' : '/j'})`).join(', ')}.</p>` : '')(sources(x.i, jours))}
+  ${!x.max && !['b12', 'd', 'i', 'epa'].includes(x.k) && x.st !== 'haut' && (ui.per > 1 || ui.d === auj()) ? `<div><b>Pour en ajouter</b><ul class="liste">${idees(x.k).map(o => `<li><button class="li" data-a="idee:${o.a.id}:${o.g}"><span>${esc(o.a.n)}<small>${o.p ? o.p + ', ' : ''}${o.g} g${o.c ? ` (${o.c} g cuit)` : ''} · +${f(o.q)} ${x.u}</small></span><span class="plus">Ajouter</span></button></li>`).join('')}</ul></div>` : ''}
   ${['b12', 'd', 'i', 'epa'].includes(x.k) && x.st !== 'ok' ? '<div><button class="sec" data-a="sous:supp">Noter un complément</button></div>' : ''}</div></details>`;
 const sources = (i, jours) => {
   const m = {}; jours.forEach(j => j.lignes.forEach(({ l, x, g }) => { if (x[i] > 0) m[l.f] = (m[l.f] || 0) + x[i] * g / 100 / jours.length; }));
