@@ -196,7 +196,7 @@ const vJournal = () => {
   ${vAttentes()}<section class="bloc"><div class="repas">${REPAS.map(([k, n]) => {
     const l = j.m[k] || [], kcal = C.somme(l.map(x => ({ x: aliment(x.f)?.x, g: x.g })).filter(x => x.x)).kcal;
     return `<article class="carte"><div class="row sp"><h2>${n}</h2><span class="mut">${f(kcal, 0)} kcal${l.length ? ` · ${f(protDe(l), 0)} g prot.` : ''}</span></div>
-      <ul>${l.map((x, i) => { const a = aliment(x.f); return `<li><button class="li" data-a="ligne:${k}:${i}"><span>${esc(a?.n || x.n || 'Aliment supprimé')}<small>${f(x.g, 1)} g</small></span><span>${a ? f(Math.max(0, a.x[0]) * x.g / 100, 0) : '–'}</span></button></li>`; }).join('')}</ul>
+      <ul>${l.map((x, i) => { const a = aliment(x.f); return `<li class="${a && ui.d < auj() ? 'repr' : ''}"><button class="li" data-a="ligne:${k}:${i}"><span>${esc(a?.n || x.n || 'Aliment supprimé')}<small>${f(x.g, 1)} g</small></span><span>${a ? f(Math.max(0, a.x[0]) * x.g / 100, 0) : '–'}</span></button>${a && ui.d < auj() ? `<button class="ico sec" data-a="revoir:${k}:${i}" aria-label="Ajouter ${esc(a.n)} à aujourd'hui">+</button>` : ''}</li>`; }).join('')}</ul>${ui.d < auj() && k === REPAS.find(([q]) => j.m[q]?.length)?.[0] ? '<p class="sm mut">Touche + pour remettre un aliment dans ton repas d\'aujourd\'hui.</p>' : ''}
       <div class="row" style="margin-top:8px"><button class="pri" data-a="ajout:${k}">Ajouter</button>${l.length ? `<button class="sec" data-a="comp:${k}">Compléter ce repas</button>` : `<button class="sec" data-a="menu:${k}">Proposer un repas</button>`}${!l.length && hier.includes(k) ? `<button class="sec" data-a="copie:${k}">Reprendre celui d'hier</button>` : ''}${l.length > 1 ? `<button class="sec" data-a="modele:${k}">Garder ce repas</button>` : ''}</div></article>`;
   }).join('')}</div></section>
   ${vProteines(j, T.prot.t)}
@@ -349,6 +349,7 @@ const vProduits = () => {
   return `${vAttentes()}<section class="bloc"><div class="row sp"><h1>Mes produits</h1><span class="row">${NATIF ? '<button class="sec" data-a="scan">Scanner</button>' : ''}<button class="pri" data-a="produit:">Nouveau produit</button></span></div>
   <p style="margin:12px 0 18px;max-width:65ch">Pour un produit de marque (Intermarché ou autre), ${AUTO ? 'photographie l\'étiquette : la fiche se remplit toute seule. Un aliment proche' : 'recopie l\'étiquette et choisis un aliment proche : il'} complète les vitamines et minéraux que l'emballage n'indique pas.</p>
   ${l.length ? `<ul class="liste">${l.map(p => `<li><button class="li" data-a="produit:${p.id}"><span>${esc(p.n)}<small>${p.base ? 'Micronutriments estimés d\'après : ' + esc(aliment(p.base)?.n) : 'Étiquette seule'}</small></span><span>${f(p.x[0], 0)} kcal</span></button></li>`).join('')}</ul>` : '<p class="mut">Aucun produit pour l\'instant.</p>'}
+  <h2 style="margin:32px 0 8px">Plats en photo</h2>${(h => h.length ? `<p class="sm mut" style="margin-bottom:6px">Touche un plat pour le remettre dans un repas d'aujourd'hui.</p><ul class="liste">${h.map(p => `<li class="repr"><button class="li" data-a="reprplat:${p.id}"><span>${esc(p.n)}<small>${infoPlat(p)}</small></span><span>${kcalPlat(p)}</span></button><button class="dang" data-a="cacheplat:${p.id}">Retirer</button></li>`).join('')}</ul>` : '<p class="mut">Les plats que tu prends en photo se gardent ici, pour les remettre un autre jour.</p>')(platsPhoto())}
   <h2 style="margin:32px 0 8px">Repas gardés</h2>${r.length ? `<ul class="liste">${r.map(x => `<li class="row sp"><span>${esc(x.n)} <span class="mut sm">${x.l.length} aliments</span></span><button class="dang" data-a="supprrepas:${x.id}">Supprimer</button></li>`).join('')}</ul>` : '<p class="mut">Dans le journal, « Garder ce repas » permet de le réutiliser en un geste.</p>'}</section>`;
 };
 const ETIQ = [['kcal', 1], ['lip', 1], ['ags'], ['gluc', 1], ['sucres'], ['fibres'], ['prot', 1], ['sel']], PLUSN = ['ca', 'fe', 'b12', 'd', 'i', 'zn', 'b2', 'ala', 'c', 'mg', 'b9', 'b6', 'b1', 'b3', 'e', 'a', 'se', 'k'];
@@ -530,7 +531,7 @@ const mots = s => s.split(/[^a-z0-9%]+/).filter(m => m && !VIDES.has(m)).map(rac
 let masques = 0; // résultats d'origine animale cachés par « Vegan seulement »
 const chercher = (q, max = 40, persos = true) => {
   const brut = norm(q).trim(), phr = ALIAS.reduce((a, [r, x]) => a.replace(r, x), brut), m = mots(phr), mb = mots(brut); if (!m.length) return [];
-  const l = [...(persos ? tous('p').filter(p => !p.off).map(p => ({ ...p, v: 1, perso: true, q: norm(p.n) })) : []), ...base];
+  const l = [...(persos ? [...tous('p').filter(p => !p.off), ...platsPhoto()].map(p => ({ ...p, v: 1, perso: true, q: norm(p.n) })) : []), ...base];
   for (const a of l) a.w ||= mots(a.q);
   const debut = (a, m) => m.every(x => a.w.some(w => w.startsWith(x))), dedans = (a, m) => m.every(x => a.q.includes(x));
   let r = l.filter(a => debut(a, m) || debut(a, mb)); if (!r.length) r = l.filter(a => dedans(a, m));
@@ -540,11 +541,17 @@ const chercher = (q, max = 40, persos = true) => {
     - (a.cru ? peseCru() ? 36 : -10 : a.crue && peseCru() ? 0 : /\bcuit/.test(a.q) ? 6 : /\b(crue?s?|frais|fraiche)\b/.test(a.q) ? (a.ray === 'Céréales' ? 4 : 7) : 0) + (/appertise|surgele|preleve|sirop|poudre|preparee?|rechauffer/.test(a.q) && !m.some(x => /surgel|sirop|poudre/.test(x)) ? 8 : 0) + (/^(riz blanc|pates seches standard)/.test(a.q) ? -8 : 0) + a.q.length / 4;
   return r.map(a => ({ a, s: note(a) })).sort((x, y) => x.s - y.s).slice(0, max).map(x => x.a);
 };
+// Plats lus en photo (ia) : gardés pour toujours, date = jour où le plat a été noté la première fois ; cache = retiré de l'historique
+const platsPhoto = () => {
+  const vus = {}; for (const j of tous('j')) for (const l of Object.values(j.m).flat()) if (docs[l.f]?.ia && !(vus[l.f] <= j.d)) vus[l.f] = j.d;
+  return tous('p').filter(p => p.ia && !p.cache).map(p => ({ ...p, perso: true, v: 1, vu: p.vu || vus[p.id] || '' })).sort((a, b) => a.vu < b.vu ? 1 : a.vu > b.vu ? -1 : 0);
+};
+const infoPlat = p => `Plat en photo${p.vu ? ', ' + court(p.vu) : ''} · ${f(p.por, 0)} g`, kcalPlat = p => f(Math.max(0, p.x[0]) * p.por / 100, 0) + ' kcal';
 const recents = () => { const n = {}; for (let i = 0; i < 45; i++) lignesDe(docs['j-' + C.plus(auj(), -i)]).forEach(({ l }) => n[l.f] = (n[l.f] || 0) + 1); return Object.entries(n).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([id]) => aliment(id)).filter(a => a && !a.off); };
-const liAlim = (a, act) => `<li><button type="button" class="li" data-a="${act}:${a.id}"><span>${esc(a.n)}<small>${a.perso ? 'Mon produit' : a.ray}${a.cru ? ' · vitamines après cuisson' : ''}${a.v === 2 ? ' · recette à vérifier (vegan ?)' : a.v === 0 ? ' · origine animale' : ''}</small></span><span>${f(a.x[0], 0)} kcal</span></button></li>`;
+const liAlim = (a, act) => `<li><button type="button" class="li" data-a="${act}:${a.id}"><span>${esc(a.n)}<small>${a.ia ? infoPlat(a) : a.perso ? 'Mon produit' : a.ray}${a.cru ? ' · vitamines après cuisson' : ''}${a.v === 2 ? ' · recette à vérifier (vegan ?)' : a.v === 0 ? ' · origine animale' : ''}</small></span><span>${a.ia ? kcalPlat(a) : f(a.x[0], 0) + ' kcal'}</span></button></li>`;
 let repasCible = null;
 const dlgAjout = k => {
-  repasCible = k;
+  repasCible = k; ui.plats = false;
   ouvrir(`<div><div class="row sp"><h2 id="dlg-t">${REPAS.find(r => r[0] === k)[1]}</h2><button class="sec" data-a="fermer">Terminé</button></div>
   <input id="rech" type="search" placeholder="Chercher un aliment" aria-label="Chercher un aliment" autocomplete="off">
   <div class="chips"><button data-a="vegan" aria-pressed="${ui.vegan}">Vegan seulement</button>${NATIF ? '<button data-a="scan">Scanner un code-barres</button>' : ''}${PHOTO ? '<button data-a="photo">Photo du plat</button>' : ''}${AUTO ? '<button data-a="etiq::">Photo d\'une étiquette</button>' : ''}<button data-a="produit:">Créer un produit</button></div><div id="res"></div></div>`);
@@ -553,7 +560,7 @@ const dlgAjout = k => {
 const resultats = () => {
   const q = $('#rech').value, r = q.trim() ? chercher(q) : null, rp = tous('r');
   $('#res').innerHTML = r ? (r.length ? `<ul class="liste">${r.map(a => liAlim(a, 'choix')).join('')}</ul>` : `<p class="vide">${masques ? `Rien de vegan à ce nom, mais ${masques} résultat${masques > 1 ? 's' : ''} d'origine animale. Touche « Vegan seulement » pour les voir.` : 'Rien trouvé dans la table. Essaie un mot plus simple (« lentille », « tofu »), ou crée le produit.'}</p>`) + (NATIF && q.trim().length > 2 ? '<div id="mag" style="margin-top:14px"><button class="sec" data-a="magasin">Chercher dans les produits de magasin</button></div>' : '')
-    : `${rp.length ? `<h3>Repas gardés</h3><ul class="liste">${rp.map(x => `<li><button class="li" data-a="mettre:${x.id}"><span>${esc(x.n)}<small>${x.l.length} aliments</small></span><span>Ajouter</span></button></li>`).join('')}</ul>` : ''}${(l => l.length ? `<h3 style="margin-top:14px">Habituels</h3><ul class="liste">${l.map(a => liAlim(a, 'choix')).join('')}</ul>` : '<p class="vide">Tape un nom : tofu, lentille corail, flocon d\'avoine…</p>')(recents())}`;
+    : `${rp.length ? `<h3>Repas gardés</h3><ul class="liste">${rp.map(x => `<li><button class="li" data-a="mettre:${x.id}"><span>${esc(x.n)}<small>${x.l.length} aliments</small></span><span>Ajouter</span></button></li>`).join('')}</ul>` : ''}${(l => l.length ? `<h3 style="margin-top:14px">Plats en photo</h3><ul class="liste">${(ui.plats ? l : l.slice(0, 3)).map(a => liAlim(a, 'choix')).join('')}</ul>${l.length > 3 && !ui.plats ? `<button type="button" class="sec" data-a="plusplats">Voir les ${l.length} plats</button>` : ''}` : '')(platsPhoto())}${(l => l.length ? `<h3 style="margin-top:14px">Habituels</h3><ul class="liste">${l.map(a => liAlim(a, 'choix')).join('')}</ul>` : '<p class="vide">Tape un nom : tofu, lentille corail, flocon d\'avoine…</p>')(recents())}`;
 };
 const dlgQte = (id, k, i, g) => {
   const a = aliment(id), l = i != null ? jourDoc(ui.d).m[k][i] : null, por = a ? portions(a) : [];
@@ -561,12 +568,13 @@ const dlgQte = (id, k, i, g) => {
   ouvrir(`<form data-f="qte:${id}:${k}:${i ?? ''}"><h2 id="dlg-t">${esc(a.n)}</h2><label>Quantité en grammes (ou ml)<input id="qte" inputmode="decimal" value="${String(g ?? l?.g ?? por[0][1]).replace('.', ',')}" required></label>
   ${a.crue || a.cuit ? `<div class="chips"><button type="button" data-a="${a.crue ? 'pese:' + a.crue : 'fixe'}" aria-pressed="${!a.crue}">Pesé ${/poids sec/.test(a.n + aliment(a.crue)?.n) ? 'sec' : 'cru'}</button><button type="button" data-a="${a.cuit ? 'pese:' + a.cuit : 'fixe'}" aria-pressed="${!a.cuit}">Pesé ${[a.id, a.cuit].includes('20591') ? 'réhydraté' : 'cuit'}</button></div>` : ''}
   <div class="chips">${[...por, ['100 g', 100]].map(([n, g]) => `<button type="button" data-a="gr:${g}">${n}${n === '100 g' ? '' : ` · ${f(g, 1)} g`}</button>`).join('')}</div><div id="apercu"></div>
+  ${l && ui.d < auj() ? `<button type="button" class="sec" data-a="revoir:${k}:${i}">Ajouter à aujourd'hui</button>` : ''}
   <div class="row"><button class="pri">${l ? 'Enregistrer' : 'Ajouter'}</button><button type="button" class="sec" data-a="${l ? 'fermer' : 'ajout:' + k}">${l ? 'Annuler' : 'Retour'}</button>${l ? `<button type="button" class="dang" style="margin-left:auto" data-a="oter:${k}:${i}">Retirer</button>` : ''}</div></form>`);
   apercu(); $('#qte').select();
 };
 const apercu = () => {
   const [, id] = dlg.querySelector('form').dataset.f.split(':'); const a = aliment(id), g = num($('#qte').value) || 0; apercuDe(a, g);
-  const k = a.k || aliment(a.crue)?.k; if (k && g) $('#apercu').insertAdjacentHTML('beforeend', `<p class="sm mut" style="margin-top:10px">${a.cru ? `Environ ${f(Math.round(g * k / 5) * 5, 0)} g une fois ${a.cuit === '20591' ? 'réhydraté' : 'cuit'}. Vitamines et minéraux comptés après cuisson.` : `Environ ${f(Math.round(g / k / 5) * 5, 0)} g avant cuisson.`}</p>`);
+  const k = a.perso ? 0 : a.k || aliment(a.crue)?.k; // chez un produit perso, k est le type de fiche if (k && g) $('#apercu').insertAdjacentHTML('beforeend', `<p class="sm mut" style="margin-top:10px">${a.cru ? `Environ ${f(Math.round(g * k / 5) * 5, 0)} g une fois ${a.cuit === '20591' ? 'réhydraté' : 'cuit'}. Vitamines et minéraux comptés après cuisson.` : `Environ ${f(Math.round(g / k / 5) * 5, 0)} g avant cuisson.`}</p>`);
 };
 const apercuDe = (a, g) => {
   const T = C.cibles(profil());
@@ -574,9 +582,12 @@ const apercuDe = (a, g) => {
   const forts = C.SUIVI.filter(k => T[k].t && !['prot', 'fibres', 'la'].includes(k)).map(k => [k, v(k) / T[k].t]).filter(x => x[1] >= .1).sort((x, y) => y[1] - x[1]).slice(0, 6);
   $('#apercu').innerHTML = `<div class="kpi"><div><b>${f(v('kcal'), 0)}</b>kcal</div><div><b>${f(v('prot'), 1)}</b>g protéines</div><div><b>${f(v('gluc'), 1)}</b>g glucides</div><div><b>${f(v('lip'), 1)}</b>g lipides</div></div>${forts.length ? `<p class="sm" style="margin-top:10px">Part de tes besoins du jour : ${forts.map(([k, p]) => `${C.NUT[C.IX[k]].n} ${f(p * 100, 0)} %`).join(', ')}.</p>` : ''}`;
 };
-const dlgIdee = (id, g) => {
+// Repas en cours d'après l'heure
+const repasActuel = () => { const d = new Date(), h = d.getHours() + d.getMinutes() / 60; return h < 10.5 ? 'pd' : h < 15 ? 'dj' : h < 18 ? 'co' : 'dn'; };
+// reste : après l'ajout, on garde le jour affiché pour en reprendre d'autres
+const dlgIdee = (id, g, repas = 'co', reste) => {
   const a = aliment(id), l = [...portions(a), ['100 g', 100]];
-  ouvrir(`<form data-f="idee:${id}"><h2 id="dlg-t">${esc(a.n)}</h2><div class="g2"><label>Ajouter aujourd'hui dans<select id="id-r">${REPAS.map(([k, n]) => `<option value="${k}" ${k === 'co' ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label>Quantité (g)<input id="qte" inputmode="decimal" value="${g}" required></label></div>
+  ouvrir(`<form data-f="idee:${id}:${reste ? 1 : ''}"><h2 id="dlg-t">${esc(a.n)}</h2><div class="g2"><label>Ajouter aujourd'hui dans<select id="id-r">${REPAS.map(([k, n]) => `<option value="${k}" ${k === repas ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label>Quantité (g)<input id="qte" inputmode="decimal" value="${String(g).replace('.', ',')}" required></label></div>
   <div class="chips">${l.map(([n, q]) => `<button type="button" data-a="gr:${q}">${n}${n === '100 g' ? '' : ` · ${f(q, 1)} g`}</button>`).join('')}</div><div id="apercu"></div>${pied('', 'Ajouter')}</form>`);
   apercu();
 };
@@ -952,7 +963,8 @@ const A = {
   menu: k => { faireMenu(k); dlgMenu(); }, menuleger: () => { faireMenu(menu.k, 350); dlgMenu(); }, menusuiv: () => { menu.i = (menu.i + 1) % menu.r.l.length; dlgMenu(); },
   menusans: id => sansAlim(l => [...new Set([...l, id])]), menuremet: id => sansAlim(l => l.filter(x => x !== id)),
   menuok: () => { const { k, r, i } = menu; if (majJour(m => { m[k] = [...(m[k] || []), ...r.l[i].l.map(x => ({ f: x.f, g: x.g, n: x.n }))]; })) { fermer(); toast('Repas ajouté'); } },
-  idee: (id, g) => dlgIdee(id, +g), ajout: dlgAjout, choix: id => dlgQte(id, repasCible), ligne: (k, i) => dlgQte(jourDoc(ui.d).m[k][i].f, k, +i), gr: g => { $('#qte').value = g.replace('.', ','); apercu(); },
+  idee: (id, g) => dlgIdee(id, +g), revoir: (k, i) => { const l = jourDoc(ui.d).m[k]?.[+i]; if (l && aliment(l.f)) dlgIdee(l.f, l.g, repasActuel(), true); }, reprplat: id => dlgIdee(id, docs[id].por || 100, repasActuel(), true),
+  cacheplat: id => { if (put(id, { ...clone(docs[id]), cache: true })) { rendre(); toast('Retiré de l\'historique. Tes journées ne changent pas.'); } }, plusplats: () => { ui.plats = true; resultats(); }, ajout: dlgAjout, choix: id => dlgQte(id, repasCible), ligne: (k, i) => dlgQte(jourDoc(ui.d).m[k][i].f, k, +i), gr: g => { $('#qte').value = g.replace('.', ','); apercu(); },
   // Même repas, autre façon de peser : les grammes tapés restent
   fixe: () => { }, pese: id => { const [, de, k, i] = dlg.querySelector('form').dataset.f.split(':'), g = num($('#qte').value); dlgQte(id, k, i === '' ? undefined : i, i === '' && g === portions(aliment(de))[0][1] ? undefined : g ?? undefined); },
   oter: (k, i) => { majJour(m => m[k].splice(+i, 1)); fermer(); },
@@ -1021,13 +1033,13 @@ const F = {
   photo: () => { if (!AUTO) return versClaude(); if (!image) return toast('Prends d\'abord une photo.'); if (!envoi) analyser(); },
   plat: () => {
     const g = num($('#pl-g').value), k = $('#pl-r').value, id = 'p-' + uid(); if (!(g > 0)) return toast('Indique une quantité.');
-    // Gardé hors de « Mes produits » : il ne sert qu'à cette ligne du journal
-    if (!put(id, { k: 'p', id, n: plat.n, o: {}, x: plat.x, base: null, por: plat.g, off: true, ia: true })) return;
+    // Hors de « Mes produits » (off), mais gardé dans l'historique des plats en photo (platsPhoto)
+    if (!put(id, { k: 'p', id, n: plat.n, o: {}, x: plat.x, base: null, por: plat.g, off: true, ia: true, vu: ui.d })) return;
     if (!majJour(m => { (m[k] ||= []).push({ f: id, g, n: plat.n }); })) return; if (plat.id) NATIF.oublier(plat.id); fermer(); toast('Ajouté');
   },
   scan: () => { const c = $('#sc-n').value.replace(/\D/g, ''), e = c.length === 12 ? '0' + c : c; if (![8, 13].includes(e.length) || !window.Scan.cle(e)) return toast('Ce numéro n\'est pas un code-barres valide.'); parEan(e); },
   qte: (id, k, i) => { const g = num($('#qte').value); if (!(g > 0)) return toast('Indique une quantité.'); const l = { f: id, g, n: aliment(id).n }; if (!majJour(m => { m[k] ||= []; i === '' ? m[k].push(l) : m[k][i] = l; })) return; if (i === '') { toast('Ajouté'); dlgAjout(k); } else fermer(); },
-  idee: id => { const g = num($('#qte').value), k = $('#id-r').value; if (!(g > 0)) return toast('Indique une quantité.'); ui.d = auj(); if (!majJour(m => { (m[k] ||= []).push({ f: id, g, n: aliment(id).n }); })) return; fermer(); toast('Ajouté à « ' + REPAS.find(r => r[0] === k)[1] + ' » aujourd\'hui'); },
+  idee: (id, reste) => { const g = num($('#qte').value), k = $('#id-r').value; if (!(g > 0)) return toast('Indique une quantité.'); const vu = ui.d; ui.d = auj(); const ok = majJour(m => { (m[k] ||= []).push({ f: id, g, n: aliment(id).n }); }); if (reste) ui.d = vu; if (!ok) return; fermer(); if (reste) rendre(); toast('Ajouté à « ' + REPAS.find(r => r[0] === k)[1] + ' » aujourd\'hui'); },
   modele: k => { const n = $('#mo-n').value.trim(); if (!n) return; const id = 'r-' + uid(); put(id, { k: 'r', id, n, l: clone(jourDoc(ui.d).m[k]) }); fermer(); toast('Repas gardé'); },
   profil: () => { const p = { ...clone(profil()), k: 'profil' }; for (const c of ['age', 'taille', 'poids', 'main', 'act', 'obj', 'prot', 'kcal', 'phy']) { const v = num($('#pf-' + c).value); if (v != null) p[c] = v; else delete p[c]; } p.sexe = $('#pf-sexe').value; if ($('#pf-cru').value === '0') p.cru = false; else delete p.cru; if (put('profil', p)) fermer(); },
   supp: id => {
