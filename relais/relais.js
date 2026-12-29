@@ -45,7 +45,7 @@ const analyse = async (image, texte, pret) => {
   if (co.authMethod !== 'claude.ai') return { err: 'compte' };
   pret();
   const r = await lance(['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--model', 'sonnet', '--tools', '', '--safe-mode', '--strict-mcp-config', '--no-session-persistence',
-    '--system-prompt', 'Tu estimes la composition nutritionnelle d\'un plat d\'après une photo. Tu réponds seulement par le bloc JSON demandé.'],
+    '--system-prompt', 'Tu lis une photo de plat ou d\'étiquette pour un carnet de nutrition. Tu réponds seulement par le bloc JSON demandé.'],
     JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } }, { type: 'text', text: texte }] } }) + '\n', 150000);
   const f = r.s.split('\n').flatMap(l => { try { const o = JSON.parse(l); return o.type === 'result' ? [o] : []; } catch { return []; } }).pop();
   if (!f) return { err: 'echec' };

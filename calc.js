@@ -172,6 +172,30 @@ Dans "v", mets les quantités pour TOUTE la portion mangée (pas pour 100 g), en
     return { n: String(o.plat || 'Plat en photo').slice(0, 80), g, x, note: typeof o.remarque === 'string' ? o.remarque.slice(0, 300) : '' };
   };
 
+  // ---- Étiquette lue par Claude sur une photo ----
+  const ETQ = ['kcal', 'lip', 'ags', 'gluc', 'sucres', 'fibres', 'prot', 'sel', 'na', 'ca', 'fe', 'b12', 'd', 'i', 'zn', 'b2', 'ala', 'c', 'mg', 'b9', 'b6', 'b1', 'b3', 'e', 'a', 'se', 'k'];
+  const demandeEtiq = nom => `Recopie le tableau nutritionnel de l'emballage en photo, pour mon carnet de nutrition.
+${nom ? 'Produit : ' + nom + '\n' : ''}Recopie seulement ce qui est écrit : n'estime rien et ne complète pas de mémoire. Laisse de côté une valeur absente, cachée ou illisible.
+S'il y a plusieurs colonnes, lis celle pour 100 g ou 100 ml, jamais celle de la portion. S'il n'y a que la portion, lis-la et mets son poids dans "pour_g". Calories en kcal, pas en kJ. Vitamines et minéraux : la quantité, pas le pourcentage des apports. « < 0,5 g » ou « traces » : mets 0.
+Réponds uniquement par un bloc de code JSON, sans rien autour, avec cette forme :
+{"nom": "nom et marque s'ils sont lisibles, sinon null", "pour_g": 100, "portion_g": nombre ou null, "proche": "aliment courant le plus proche, en 1 à 3 mots simples, sans marque (ex. : tofu nature, boisson soja, pois chiche cuit)", "animal": true si la liste d'ingrédients visible contient un ingrédient d'origine animale, false si elle n'en contient pas, null si elle n'est pas visible, "remarque": "ce qui est mal lisible, sinon chaîne vide", "v": {"kcal": nombre, "lip": nombre}}
+Clés de "v" : ${ETQ.map(k => `${k} (${NUT[IX[k]].n}, ${NUT[IX[k]].u})`).join(', ')}.`;
+  // Renvoie {n, o (pour 100 g), por, proche, animal, note, alerte} ou {err}
+  const lireEtiq = t => {
+    t = String(t || ''); let r; try { r = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch { }
+    if (!r?.v || typeof r.v !== 'object') return { err: 'illisible' };
+    const val = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null, txt = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '', pour = r.pour_g == null ? 100 : val(r.pour_g), o = {};
+    if (!(pour > 0 && pour <= 1000)) return { err: 'illisible' };
+    for (const k of ETQ) { const v = val(r.v[k]); if (v != null) o[k] = +(v * 100 / pour).toPrecision(4); }
+    if (o.sel == null && o.na != null) o.sel = +(o.na / 400).toPrecision(3); delete o.na;
+    if (!['kcal', 'lip', 'gluc', 'prot'].some(k => o[k] != null)) return { err: 'illisible' };
+    // Chiffres qui ne vont pas ensemble : souvent des kJ pris pour des kcal, ou la mauvaise colonne
+    const s = (o.lip || 0) + (o.gluc || 0) + (o.prot || 0), e = 9 * o.lip + 4 * o.gluc + 4 * o.prot + 2 * (o.fibres || 0);
+    const alerte = o.kcal > 930 || s > 102 || o.ags > o.lip + .2 || o.sucres > o.gluc + .2 || Math.abs(o.kcal - e) > Math.max(30, e * .25);
+    const por = val(r.portion_g);
+    return { n: txt(r.nom, 80), o, por: por > 0 && por <= 2000 ? por : null, proche: txt(r.proche, 60), animal: r.animal === true, note: txt(r.remarque, 200), alerte };
+  };
+
   // Enchaînement des programmes : {faits (rangs déjà faits dans ce tour), suiv (rang du prochain), rang(séance)}
   const enchaine = (progs, seances) => {
     const nom = s => String(s || '').trim().toLowerCase(), n = progs.length, rang = s => { const i = progs.findIndex(p => p.id === s.t); return i >= 0 ? i : progs.findIndex(p => nom(p.n) === nom(s.n)); };
@@ -231,5 +255,5 @@ Dans "v", mets les quantités pour TOUTE la portion mangée (pas pour 100 g), en
     X('crunch', 'Crunch poulie', 'Abdos'), X('releve', 'Relevé de jambes', 'Abdos', '', 'pc'), X('gainage', 'Gainage', 'Abdos', '', 's')
   ];
 
-  root.Calc = { NUT, IX, SUIVI, kcalCible, cibles, somme, bilan, etat, apportSupp, b12Equiv, iso, jour, plus, lundi, charge, rm, faites, histo, verdict, seuil, palier, conseil, suivant, enchaine, demandePlat, lirePlat, volume, MUSCLES, EXOS };
+  root.Calc = { NUT, IX, SUIVI, kcalCible, cibles, somme, bilan, etat, apportSupp, b12Equiv, iso, jour, plus, lundi, charge, rm, faites, histo, verdict, seuil, palier, conseil, suivant, enchaine, demandePlat, lirePlat, demandeEtiq, lireEtiq, volume, MUSCLES, EXOS };
 })(typeof module === 'undefined' ? window : module.exports);
