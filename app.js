@@ -196,13 +196,50 @@ const vJournal = () => {
     const l = j.m[k] || [], kcal = C.somme(l.map(x => ({ x: aliment(x.f)?.x, g: x.g })).filter(x => x.x)).kcal;
     return `<article class="carte"><div class="row sp"><h2>${n}</h2><span class="mut">${f(kcal, 0)} kcal${l.length ? ` · ${f(protDe(l), 0)} g prot.` : ''}</span></div>
       <ul>${l.map((x, i) => { const a = aliment(x.f); return `<li><button class="li" data-a="ligne:${k}:${i}"><span>${esc(a?.n || x.n || 'Aliment supprimé')}<small>${f(x.g, 1)} g</small></span><span>${a ? f(Math.max(0, a.x[0]) * x.g / 100, 0) : '–'}</span></button></li>`; }).join('')}</ul>
-      <div class="row" style="margin-top:8px"><button class="pri" data-a="ajout:${k}">Ajouter</button>${!l.length && hier.includes(k) ? `<button class="sec" data-a="copie:${k}">Reprendre celui d'hier</button>` : ''}${l.length > 1 ? `<button class="sec" data-a="modele:${k}">Garder ce repas</button>` : ''}</div></article>`;
+      <div class="row" style="margin-top:8px"><button class="pri" data-a="ajout:${k}">Ajouter</button><button class="sec" data-a="menu:${k}">Proposer un repas</button>${!l.length && hier.includes(k) ? `<button class="sec" data-a="copie:${k}">Reprendre celui d'hier</button>` : ''}${l.length > 1 ? `<button class="sec" data-a="modele:${k}">Garder ce repas</button>` : ''}</div></article>`;
   }).join('')}</div></section>
   ${vProteines(j, T.prot.t)}
   <section class="bloc"><div class="row sp" style="margin-bottom:16px"><h2>Vitamines et minéraux du jour</h2><button class="sec" data-a="sous:bilan">Voir l'analyse</button></div>
   <div class="nut">${C.SUIVI.filter(k => !['prot', 'fibres', 'ags', 'la', 'na'].includes(k)).map(k => { const n = C.NUT[I[k]], x = v[n.i], t = T[k].t; return `<div><div class="row sp"><b>${n.n}</b><span class="sm mut">${f(x / t * 100, 0)} %</span></div><div class="bar"><i style="width:${Math.min(100, x / t * 100)}%"></i></div><span class="sm mut">${f(x)} / ${f(t)} ${n.u}</span></div>`; }).join('')}</div>
   <p class="sm mut" style="margin-top:16px">Compléments inclus. Une journée isolée varie beaucoup : fie-toi plutôt au bilan sur 7 jours ou plus.</p></section>`;
 };
+
+/* ---------- Idée de repas (repas.js) ---------- */
+let menu = null; // {k, i, force, r, v, T, bas}
+const NOMR = { pd: 'le petit-déjeuner', dj: 'le déjeuner', co: 'l\'encas', dn: 'le dîner' };
+const codeCuit = id => aliment(id)?.cuit || id, aCuisiner = id => { const a = aliment(id), c = peseCru() && a?.crue && aliment(a.crue); return c || (a && { ...a, k: 1 }); };
+const faireMenu = (k, force = 0) => {
+  const j = jourDoc(ui.d), v = total(ui.d), T = C.cibles(profil()), pris = Object.fromEntries(REPAS.map(([r]) => [r, !!j.m[r]?.length]));
+  const bas = C.bilan(joursPleins(8).out.filter(x => x.date !== ui.d), supps(), profil()).filter(x => x.st === 'bas' || x.st === 'juste').map(x => x.k);
+  const deja = [ui.d, C.plus(ui.d, -1)].flatMap(d => Object.values(jourDoc(d).m).flat().map(l => codeCuit(l.f)));
+  menu = { k, i: 0, force, v, T, bas, pris, r: Repas.proposer({ v, T, k, pris, bas, force, sans: profil().sans || [], recents: deja, eus: recents().map(a => codeCuit(a.id)), prendre: aCuisiner }) };
+};
+const dlgMenu = () => {
+  const { k, i, v, T, bas, pris, r, force } = menu, m = r.l[i], c = r.c, sans = profil().sans || [], I = C.IX, nom = n => C.NUT[I[n]].n, pc = (n, x) => Math.round(x / T[n].t * 100);
+  const oubli = Repas.ORDRE.slice(0, Repas.ORDRE.indexOf(k)).filter(x => x !== 'co' && !pris[x]);
+  const tete = `<div class="row sp"><h2 id="dlg-t">Une idée pour ${NOMR[k]}</h2><button class="sec" data-a="fermer">Fermer</button></div>
+  ${oubli.length ? `<p class="carte sm">Rien n'est noté pour ${oubli.map(x => NOMR[x]).join(' ni ')}. Si tu as mangé, note-le d'abord : sinon le repas proposé sera trop gros.</p>` : ''}`;
+  const retires = sans.length ? `<details><summary>Aliments que tu as retirés (${sans.length})</summary><div class="chips" style="margin-top:10px">${sans.map(id => `<button data-a="menuremet:${id}">${esc(aliment(id)?.n || id)} · remettre</button>`).join('')}</div></details>` : '';
+  if (!m) return ouvrir(`<div>${tete}<p>${c.reste < 150 ? `Ton quota de calories est ${c.reste < 0 ? `dépassé de ${f(-c.reste, 0)} kcal` : `presque atteint : il reste ${f(c.reste, 0)} kcal`}.` : c.kcal < 220 ? `Il reste ${f(c.kcal, 0)} kcal pour ce repas : trop peu pour un plat complet.` : 'Trop d\'aliments sont retirés pour composer un repas.'}</p>${c.kcal < 220 ? '<p class="sm mut">Si tu as faim, mange : un petit dépassement un jour ne change rien. Le repas léger fait environ 350 kcal et vise les vitamines qui te manquent.</p><button class="pri" data-a="menuleger">Proposer un repas léger</button>' : ''}${retires}</div>`);
+  const s = m.s, ap = n => v[I[n]] + s[I[n]], ecart = s[0] - c.reste;
+  const vus = Repas.MICRO.filter(n => T[n].t && (v[I[n]] < T[n].t * .9)).sort((a, b) => bas.includes(b) - bas.includes(a) || C.NUT[I[b]].veg - C.NUT[I[a]].veg || v[I[a]] / T[a].t - v[I[b]] / T[b].t);
+  const reste = vus.filter(n => pc(n, ap(n)) < 80), hors = Repas.HORS.filter(n => v[I[n]] < T[n].t * .9);
+  ouvrir(`<div>${tete}
+  <div class="row sp"><h3>${esc(m.n)}</h3>${r.l.length > 1 ? `<button class="sec" data-a="menusuiv">Autre idée (${i + 1}/${r.l.length})</button>` : ''}</div>
+  <div class="kpi"><div><b>${f(s[0], 0)}</b>kcal</div><div><b>${f(s[I.prot], 0)}</b>g protéines</div><div><b>${f(s[I.gluc], 0)}</b>g glucides</div><div><b>${f(s[I.lip], 0)}</b>g lipides</div></div>
+  <ul class="liste menu">${m.l.map(x => `<li><span>${esc(x.n)}${x.k > 1.2 ? `<small>environ ${f(Math.round(x.g * x.k / 10) * 10, 0)} g une fois ${x.code === '20591' ? 'réhydraté' : 'cuit'}</small>` : ''}</span><b>${f(x.g, 0)} g</b><button class="ico" data-a="menusans:${x.code}" aria-label="Retirer ${esc(x.n)}">×</button></li>`).join('')}</ul>
+  <p class="sm mut">Touche × si tu n'en as pas ou si tu n'aimes pas : je recalcule sans.</p>
+  <p>${esc(m.f)}</p>
+  <div class="row"><button class="pri" data-a="menuok">Ajouter au journal</button></div>
+  <h3>Ta journée avec ce repas</h3>
+  ${['kcal', 'prot', 'gluc', 'lip'].map(n => barre(nom(n), ap(n), T[n].t, C.NUT[I[n]].u)).join('')}
+  <p class="sm mut">${force && ecart > 0 ? `Ce repas dépasse ton quota de ${f(ecart, 0)} kcal. ` : ''}${c.plafonne && c.reste - s[0] > 60 ? `Repas limité à une taille raisonnable : il te restera ${f(c.reste - s[0], 0)} kcal. ` : ''}${!force && c.part < .99 ? 'Le reste est gardé pour les repas pas encore notés.' : ''}</p>
+  ${vus.length ? `<h3>Ce que ça corrige</h3><div class="corr">${vus.map(n => `<div><div class="row sp sm"><span>${nom(n)}${bas.includes(n) ? ' *' : ''}</span><b>${pc(n, v[I[n]])} % → ${pc(n, ap(n)) >= 100 ? 'couvert' : pc(n, ap(n)) + ' %'}</b></div><div class="bar"><i style="width:${Math.min(100, pc(n, ap(n)))}%"></i></div></div>`).join('')}</div><p class="sm mut">En % de ton besoin du jour.${vus.some(n => bas.includes(n)) ? ' * Trop bas aussi en moyenne sur les derniers jours : je vise un peu plus que le besoin.' : ''}</p>` : '<p>Tes vitamines et minéraux du jour sont déjà couverts.</p>'}
+  ${reste.length ? `<p class="sm">Restera un peu bas aujourd'hui : ${reste.map(n => nom(n).replace(/^Vitamine/, 'vitamine')).join(', ')}.</p>` : ''}
+  ${hors.length ? `<p class="sm">Ce repas ne règle pas : <b>${hors.map(nom).join(', ')}</b>. En vegan, ça passe par un complément, des produits enrichis ou du sel iodé.</p>` : ''}
+  ${retires}</div>`);
+};
+const sansAlim = fn => { const p = { ...clone(profil()), k: 'profil' }, l = fn(p.sans || []); if (l.length) p.sans = l; else delete p.sans; const id = menu.r.l[menu.i]?.id; if (put('profil', p)) { faireMenu(menu.k, menu.force); menu.i = Math.max(0, menu.r.l.findIndex(m => m.id === id)); dlgMenu(); } };
 
 /* ---------- Bilan ---------- */
 const joursPleins = per => {
@@ -818,6 +855,9 @@ const A = {
   importer2: () => { if (!aImporter) return; if (NATIF.ecrire(JSON.stringify(aImporter))) { for (const k of Object.keys(docs)) delete docs[k]; Object.assign(docs, aImporter); brouillon = null; pret = true; note(''); toast('Données importées'); } else toast('L\'import n\'a pas pu être enregistré.'); aImporter = null; fermer(); rendre(); },
   tab: t => { sauver(true); ui.tab = t; rendre(); }, sous: k => { sauver(true); brouillon = null; ui[ui.tab === 'nutrition' ? 'n' : 's'] = k; rendre(); scrollTo(0, 0); },
   profil: dlgProfil, fermer, date: n => { ui.d = +n ? C.plus(ui.d, +n) : auj(); rendre(); }, per: p => { ui.per = +p; rendre(); }, filtre: k => { ui.filtre = k; rendre(); },
+  menu: k => { faireMenu(k); dlgMenu(); }, menuleger: () => { faireMenu(menu.k, 350); dlgMenu(); }, menusuiv: () => { menu.i = (menu.i + 1) % menu.r.l.length; dlgMenu(); },
+  menusans: id => sansAlim(l => [...new Set([...l, id])]), menuremet: id => sansAlim(l => l.filter(x => x !== id)),
+  menuok: () => { const { k, r, i } = menu; if (majJour(m => { m[k] = [...(m[k] || []), ...r.l[i].l.map(x => ({ f: x.f, g: x.g, n: x.n }))]; })) { fermer(); toast('Repas ajouté'); } },
   idee: (id, g) => dlgIdee(id, +g), ajout: dlgAjout, choix: id => dlgQte(id, repasCible), ligne: (k, i) => dlgQte(jourDoc(ui.d).m[k][i].f, k, +i), gr: g => { $('#qte').value = g.replace('.', ','); apercu(); },
   // Même repas, autre façon de peser : les grammes tapés restent
   fixe: () => { }, pese: id => { const [, de, k, i] = dlg.querySelector('form').dataset.f.split(':'), g = num($('#qte').value); dlgQte(id, k, i === '' ? undefined : i, i === '' && g === portions(aliment(de))[0][1] ? undefined : g ?? undefined); },
