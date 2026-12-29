@@ -90,5 +90,48 @@
     l.sort((a, b) => a.rang - b.rang); const bons = l.filter(o => Math.abs(o.s[0] - c.kcal) <= Math.max(40, c.kcal * .06));
     return { c, l: (bons.length ? bons : l.slice(0, 1)).slice(0, 6) };
   };
-  window.Repas = { PLATS, HORS, MICRO, ORDRE, cible, proposer };
+  // ---- Compléter un repas commencé ----
+  // [groupe, repas, codes, grammes au choix] : un seul ajout par groupe. Grammes cuits pour les féculents et légumineuses.
+  const SALE = ['dj', 'dn'], TOUS = ORDRE, AJOUTS = [
+    ['vert', SALE, ['20027', '20006', '20219', '20013', '20037'], [100, 150, 200]], ['leg', SALE, ['20329', '20305', '20313', '20125', '20332'], [100, 150, 200]],
+    ['cru', SALE, ['20087', '20009', '20047', '20014'], [50, 100, 150]], ['salade', SALE, ['20270', '20099', '20217'], [30, 50, 80]], ['legu', SALE, ['20587', '20589', '20507', '20503', '20502', 'us-173735'], [80, 120, 180]],
+    ['soja', SALE, ['20904', '20912', '20917', '20591', '25598'], [75, 100, 150]], ['fec', SALE, ['9103', '9341', '9871', '9691', '4003', '4102'], [100, 150, 200, 300]],
+    ['gras', SALE, ['17130', '17270'], [5, 10, 15]], ['levure', SALE, ['11009'], [5, 10]], ['avocat', ['pd', ...SALE], ['13004'], [50, 100]], ['pain', TOUS, ['7110'], [40, 80]],
+    ['graines', TOUS, ['15011', '15028', '15010', '15005', '15000', '15055'], [10, 20, 30]], ['lin', ['pd', 'co'], ['15034', '15052'], [5, 10]], ['bresil', TOUS, ['15008'], [5]],
+    ['fruit', TOUS, ['13021', '13034', '13024', '13005', '13014', '13025'], [100, 150, 200]], ['dessert', TOUS, ['19694'], [125, 250]], ['boisson', ['pd', 'co'], ['18901'], [200, 300]], ['flocon', ['pd', 'co'], ['9311'], [30, 50]], ['germe', ['pd', 'co'], ['9660'], [10]]
+  ];
+  // Déjà dans l'assiette : pas de deuxième féculent, de deuxième huile, etc. (un peu plus du même reste possible)
+  const PAREIL = { fec: ['9104', '9105', '9124', '9125', '9110', '9111', '9811', '9824', '9875', '9876', '9086', '9683', '9611', '9615', '9322', '9081', '9901', '7110'], legu: ['20588', '20505', '20506', '20540', '20531', '20293', '20532', '20524', '20511', '20510'], gras: ['17180', '17220', '17110'], pain: ['7813', '7815', '7180', '9103', '9811', '9871', '9104', '4003'], graines: ['15203', 'us-168588', 'us-170163', '15054', '15023', 'us-170148'] }, UNIQUE = ['fec', 'legu', 'soja', 'gras', 'levure', 'avocat', 'pain', 'graines', 'lin', 'dessert', 'boisson', 'flocon'];
+  // v : apports du jour, repas compris ; repas : [{code, x, g}] déjà dans l'assiette ; maison : [{code, g}] souvent mangés à ce repas
+  const completer = ({ v, T, k, pris, bas = [], sans = [], repas, maison = [], prendre }) => {
+    const b = C.NUT.map((_, i) => repas.reduce((a, l) => a + max0(l.x[i]) * l.g / 100, 0)), avant = v.map((x, i) => max0(x - b[i])), c0 = cible(avant, T, k, { ...pris, [k]: false }, bas);
+    const place = c0.kcal - b[0], K = Math.max(60, place), prot = max0(c0.prot - b[I.prot]), besoin = {}; for (const n of MICRO) besoin[n] = max0(c0.besoin[n] - b[I[n]]);
+    const cands = new Map(), met = (groupe, code, gs, tag) => {
+      if (sans.includes(code)) return; const a = prendre(code); if (!a) return; const q = a.k || 1;
+      const g = [...new Set(gs.map(y => q > 1.2 ? Math.round(y / q / 5) * 5 : y))].filter(y => y > 0), d = cands.get(code);
+      if (d) { if (tag) d.tag = tag; return; } cands.set(code, { groupe, code, a, g, tag, x: a.x.map((y, i) => max0(y) / 100 * (i === I.ca && OXAL.includes(code) ? .1 : 1)) });
+    };
+    const deja = new Set(repas.map(l => l.code)), pris2 = AJOUTS.filter(([gr, , codes]) => UNIQUE.includes(gr) && [...codes, ...(PAREIL[gr] || [])].some(id => deja.has(id))).map(x => x[0]), doublon = id => pris2.some(gr => [...AJOUTS.find(x => x[0] === gr)[2], ...(PAREIL[gr] || [])].includes(id));
+    for (const [gr, r, codes, gs] of AJOUTS) if (r.includes(k) && !pris2.includes(gr)) for (const id of codes) met(gr, id, gs);
+    const brut = (code, g) => { const q = prendre(code)?.k || 1; return g * (q > 1.2 ? q : 1); };
+    for (const m of maison) if (!doublon(m.code)) met('m' + m.code, m.code, [brut(m.code, m.g)], 'maison');
+    for (const l of repas) { const u = l.g >= 60 ? 10 : 5, moitie = Math.max(u, Math.round(l.g / 2 / u) * u); cands.delete(l.code); met('p' + l.code, l.code, [brut(l.code, moitie)], 'plus'); }
+    const L = [...cands.values()].flatMap(d => d.g.map(g => ({ d, g })));
+    const cout = l => {
+      const s = new Float64Array(C.NUT.length); let p = 0; for (const { d, g } of l) { for (let i = 0; i < s.length; i++) s[i] += d.x[i] * g; p += d.tag ? .25 : .5; }
+      const e = (s[0] - K) / Math.max(K, 200); p += e > 0 ? e * e * 400 : e * e * 5; if (prot > 5) { const m = max0(1 - s[I.prot] / prot); p += m * m * 8 * Math.min(1, prot / 25); }
+      for (const n of MICRO) { const w = besoin[n]; if (w > 0) { const m = 1 - Math.min(1, s[I[n]] / w); p += m * m * Math.min(1, w / T[n].t) * (bas.includes(n) ? 6 : 2.5); } if (T[n].ul && v[I[n]] + s[I[n]] > T[n].ul) p += 20; }
+      for (const n of ['na', 'ags']) { const d = (v[I[n]] + s[I[n]] - T[n].max) / T[n].max; if (d > 0) p += Math.min(d, s[I[n]] / T[n].max) * 6; }
+      const lip = (v[I.lip] + s[I.lip] - T.lip.t) / T.lip.t; if (lip > 0) p += Math.min(lip, s[I.lip] / T.lip.t) * 5; return p;
+    };
+    const vide = cout([]), libre = (l, o) => !l.some(x => x.d.groupe === o.d.groupe || x.d.code === o.d.code), mieux = l => { let m = null, p = cout(l); for (const o of L) if (libre(l, o)) { const q = cout([...l, o]); if (q < p - .05) { p = q; m = o; } } return m; };
+    let l = []; for (let n = 0; n < 5; n++) { const o = mieux(l); if (!o) break; l.push(o); }
+    for (let tour = 0; tour < 4; tour++) { let change = false; for (let i = 0; i < l.length; i++) { const r = l.filter((_, j) => j !== i), o = mieux(r); if (!o) { l = r; change = true; break; } if (o !== l[i] && cout([...r, o]) < cout(l) - 1e-6) { l[i] = o; change = true; } } if (!change) break; }
+    // Ce que l'aliment apporte de plus utile, en part de ce qui manque
+    const utile = o => MICRO.filter(n => besoin[n] > T[n].t * .05).map(n => [n, Math.min(1, o.d.x[I[n]] * o.g / besoin[n]) * Math.min(1, besoin[n] / T[n].t) * (bas.includes(n) ? 1.5 : 1)]).filter(x => x[1] > .06).sort((p, q) => q[1] - p[1]).slice(0, 3).map(x => x[0]);
+    const rendre = o => ({ code: o.d.code, f: o.d.a.id, n: o.d.a.n, g: o.g, k: o.d.a.k || 1, tag: o.d.tag, utile: utile(o), kcal: max0(o.d.a.x[0]) * o.g / 100 }), vus = {};
+    const autres = [...cands.values()].filter(d => !l.some(o => o.d.code === d.code)).map(d => { let m = null; for (const g of d.g) { const p = cout([{ d, g }]); if (!m || p < m.p) m = { d, g, p }; } return m; }).filter(o => o && o.p < vide - .1).sort((p, q) => p.p - q.p).filter(o => (vus[o.d.groupe] = (vus[o.d.groupe] || 0) + 1) <= 2).slice(0, 8);
+    return { place, l: l.map(rendre), autres: autres.map(rendre), s: C.NUT.map((_, i) => l.reduce((a, o) => a + max0(o.d.a.x[i]) * o.g / 100, 0)), base: b };
+  };
+  window.Repas = { PLATS, HORS, MICRO, ORDRE, AJOUTS, cible, proposer, completer };
 })();
