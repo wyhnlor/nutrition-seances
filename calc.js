@@ -196,6 +196,41 @@ Clés de "v" : ${ETQ.map(k => `${k} (${NUT[IX[k]].n}, ${NUT[IX[k]].u})`).join(',
     return { n: txt(r.nom, 80), o, por: por > 0 && por <= 2000 ? por : null, proche: txt(r.proche, 60), animal: r.animal === true, note: txt(r.remarque, 200), alerte };
   };
 
+  // ---- Étiquette d'un complément ----
+  const CPL = NUT.filter(n => (n.f === 'v' || n.f === 'o') && n.k !== 'na' || ['epa', 'ala', 'prot'].includes(n.k)).map(n => n.k);
+  const demandeCompl = nom => `Recopie l'étiquette du complément alimentaire en photo, pour mon carnet de nutrition.
+${nom ? 'Produit : ' + nom + '\n' : ''}Recopie seulement ce qui est écrit : n'estime rien et ne complète pas de mémoire. Laisse de côté une valeur absente, cachée ou illisible.
+Garde les quantités et les unités telles qu'elles sont imprimées, sans convertir ni diviser. Fais bien la différence entre µg (ou mcg) et mg.
+Pour un minéral, prends la quantité de l'élément (« dont magnésium 100 mg »), pas celle du sel (« bisglycinate 1000 mg »). Pour les oméga-3, additionne EPA et DHA, pas le poids d'huile.
+Réponds uniquement par un bloc de code JSON, sans rien autour, avec cette forme :
+{"nom": "nom et marque s'ils sont lisibles, sinon null", "unite": "gélule, comprimé, goutte, dose, g…", "valeurs_pour": nombre d'unités pour lequel les quantités sont données, "par_jour": nombre total d'unités conseillé par jour de prise, ou null si ce n'est pas écrit, "jours_semaine": nombre de jours de prise par semaine (7 = tous les jours, 1 = une fois par semaine, 0.25 = une fois par mois), ou null si ce n'est pas écrit, "animal": "oui", "non" ou "doute", "animal_quoi": "ingrédient en cause, sinon chaîne vide", "autres": ["substances actives sans clé ci-dessous, avec leur quantité (ex. : créatine 3 g, vitamine K2 75 µg)"], "remarque": "ce qui est mal lisible, sinon chaîne vide", "v": {"b12": [quantité, "unité", pourcentage des apports de référence ou null]}}
+"animal" : "oui" pour un ingrédient animal (gélatine sans précision, huile de poisson, lanoline…), "non" si c'est écrit vegan ou si tout est végétal, "doute" si l'origine n'est pas précisée (vitamine D3 par exemple) ou si la liste n'est pas visible.
+Clés de "v" : ${CPL.map(k => `${k} (${NUT[IX[k]].n})`).join(', ')}.`;
+  // Apports de référence imprimés sur les étiquettes [Europe, États-Unis] : le pourcentage permet de repérer un mg lu à la place d'un µg
+  const VNR = { a: [800, 900], d: [5, 20], e: [12, 15], k1: [75, 120], c: [80, 90], b1: [1.1, 1.2], b2: [1.4, 1.3], b3: [16, 16], b5: [6, 5], b6: [1.4, 1.7], b9: [200, 400], b12: [2.5, 2.4], k: [2000, 4700], ca: [800, 1300], p: [700, 1250], mg: [375, 420], fe: [14, 18], zn: [10, 11], cu: [1, .9], mn: [2, 2.3], se: [55, 55], i: [150, 150] };
+  const UI = { d: .025, a: .3, e: .67 }, MASSE = { g: 1e6, mg: 1e3, 'µg': 1 };
+  const enUnite = (k, q, u) => {
+    u = String(u || '').toLowerCase().replace(/\u03bc/g, 'µ').replace(/^(mcg|ug)\b/, 'µg').trim();
+    if (/^(ui|iu)\b/.test(u)) return UI[k] ? q * UI[k] : null;
+    const m = u.match(/^(µg|mg|g)(?![a-z])/); return m ? q * MASSE[m[1]] / MASSE[NUT[IX[k]].u] : null;
+  };
+  // Renvoie {n, v (par jour de prise), u, par, sem, dit (rythme écrit sur l'emballage), animal, quoi, autres, note, douteux (clés à vérifier)} ou {err}
+  const lireCompl = t => {
+    t = String(t || ''); let r; try { r = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch { }
+    if (!r || typeof r !== 'object' || !r.v || typeof r.v !== 'object') return { err: 'illisible' };
+    const pos = (v, max) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= max ? v : null, txt = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
+    const pour = pos(r.valeurs_pour, 1000) || 1, parLu = pos(r.par_jour, 1000), par = parLu || pour, semLu = pos(r.jours_semaine, 7), v = {}, douteux = [];
+    for (const k of CPL) {
+      const [q, u, pct] = Array.isArray(r.v[k]) ? r.v[k] : [], n = pos(q, 1e7); if (!n) continue;
+      const x = enUnite(k, n, u); if (x == null) { douteux.push(k); continue; }
+      if (pos(pct, 1e7) && VNR[k] && !VNR[k].some(ref => Math.abs(x / ref * 100 / pct - 1) < .2)) douteux.push(k);
+      v[k] = +(x * par / pour).toPrecision(4);
+    }
+    const autres = (Array.isArray(r.autres) ? r.autres : []).map(a => txt(a, 60)).filter(Boolean).slice(0, 8);
+    if (!Object.keys(v).length) return { err: autres.length ? 'vide' : 'illisible' };
+    return { n: txt(r.nom, 80), v, u: txt(r.unite, 20).toLowerCase() || 'unité', par, sem: semLu || 7, dit: !!(parLu && semLu), animal: ['oui', 'non'].includes(r.animal) ? r.animal : 'doute', quoi: txt(r.animal_quoi, 80), autres, note: txt(r.remarque, 200), douteux };
+  };
+
   // Enchaînement des programmes : {faits (rangs déjà faits dans ce tour), suiv (rang du prochain), rang(séance)}
   const enchaine = (progs, seances) => {
     const nom = s => String(s || '').trim().toLowerCase(), n = progs.length, rang = s => { const i = progs.findIndex(p => p.id === s.t); return i >= 0 ? i : progs.findIndex(p => nom(p.n) === nom(s.n)); };
@@ -255,5 +290,5 @@ Clés de "v" : ${ETQ.map(k => `${k} (${NUT[IX[k]].n}, ${NUT[IX[k]].u})`).join(',
     X('crunch', 'Crunch poulie', 'Abdos'), X('releve', 'Relevé de jambes', 'Abdos', '', 'pc'), X('gainage', 'Gainage', 'Abdos', '', 's')
   ];
 
-  root.Calc = { NUT, IX, SUIVI, kcalCible, cibles, somme, bilan, etat, apportSupp, b12Equiv, iso, jour, plus, lundi, charge, rm, faites, histo, verdict, seuil, palier, conseil, suivant, enchaine, demandePlat, lirePlat, demandeEtiq, lireEtiq, volume, MUSCLES, EXOS };
+  root.Calc = { NUT, IX, SUIVI, kcalCible, cibles, somme, bilan, etat, apportSupp, b12Equiv, iso, jour, plus, lundi, charge, rm, faites, histo, verdict, seuil, palier, conseil, suivant, enchaine, demandePlat, lirePlat, demandeEtiq, lireEtiq, demandeCompl, lireCompl, volume, MUSCLES, EXOS };
 })(typeof module === 'undefined' ? window : module.exports);

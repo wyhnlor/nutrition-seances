@@ -236,16 +236,28 @@ const PRESETS = [['B12 quotidienne', { b12: 25 }, 7], ['B12 hebdomadaire', { b12
 const doses = v => Object.entries(v || {}).map(([k, q]) => `${C.NUT[C.IX[k]].n} ${f(q)} ${C.NUT[C.IX[k]].u}`).join(', ');
 const vSupp = () => {
   const l = supps().filter(s => !s.fin);
-  return `<section class="bloc"><h1>Compléments</h1><p style="margin:12px 0 18px;max-width:65ch">Note-les une fois : ils comptent ensuite chaque jour dans le bilan, sans rien ressaisir.</p>
+  return `${vAttentes()}<section class="bloc"><h1>Compléments</h1><p style="margin:12px 0 18px;max-width:65ch">Note-les une fois : ils comptent ensuite chaque jour dans le bilan, sans rien ressaisir.</p>
   ${l.length ? `<ul class="liste">${l.map(s => `<li><button class="li" data-a="supp:${s.id}"><span>${esc(s.n)}<small>${doses(s.v)}</small></span><span>${+s.sem === 7 ? 'tous les jours' : s.sem + ' fois/semaine'}</span></button></li>`).join('')}</ul>` : '<p class="mut">Aucun complément noté.</p>'}
-  <h2 style="margin:28px 0 12px">Ajouter</h2><div class="chips"><button data-a="supp:" >Compléments à saisir</button>${PRESETS.map((p, i) => `<button data-a="preset:${i}">${p[0]}</button>`).join('')}</div>
+  <h2 style="margin:28px 0 12px">Ajouter</h2>${AUTO ? '<p style="margin:0 0 12px;max-width:65ch">Photographie l\'étiquette de ta boîte : le complément se remplit tout seul.</p><button class="pri" data-a="compl:" style="margin-bottom:14px">Photographier l\'étiquette</button>' : ''}<div class="chips"><button data-a="supp:">Saisir à la main</button>${PRESETS.map((p, i) => `<button data-a="preset:${i}">${p[0]}</button>`).join('')}</div>
   <p class="sm mut" style="margin-top:16px;max-width:65ch">Les raccourcis sont des dosages courants, pas une prescription : recopie ceux de ton étiquette. Pour la B12, une forte dose est peu absorbée ; l'appli la convertit en équivalent alimentaire.</p></section>`;
 };
+let luSupp = null, parSupp = 1; // photo dont vient cette fiche ; nombre de gélules auquel correspondent les quantités affichées
+const infoSupp = l => {
+  const T = C.cibles(profil()), nom = k => C.NUT[C.IX[k]].n.toLowerCase(), haut = Object.keys(l.v).filter(k => T[k]?.ul && l.v[k] * l.sem / 7 > T[k].ul);
+  return `${l.animal === 'oui' ? `<p class="sm"><b>Attention, pas vegan : ${esc(l.quoi || 'ingrédient d\'origine animale')}.</b></p>` : l.animal === 'doute' ? `<p class="sm"><b>Vegan : pas sûr${l.quoi ? ' (' + esc(l.quoi) + ')' : ''}.</b> Vérifie sur la boîte.</p>` : ''}
+  ${l.douteux.length ? `<p class="sm"><b>À comparer à la boîte, l'unité est peut-être mal lue : ${l.douteux.map(nom).join(', ')}.</b></p>` : ''}${haut.length ? `<p class="sm"><b>Au-dessus de la limite de sécurité par jour : ${haut.map(nom).join(', ')}.</b> Vérifie la dose et le rythme.</p>` : ''}
+  <p class="sm">Rempli d'après ta photo : jette un œil avant d'enregistrer. ${l.dit ? 'La dose et le rythme sont ceux de l\'emballage : change-les si tu en prends moins ou plus.' : '<b>La dose ou le rythme n\'est pas écrit sur la photo : indique ce que tu prends.</b>'}${l.autres.length ? ' Non suivi par l\'appli : ' + esc(l.autres.join(', ')) + '.' : ''}${l.note ? ' ' + esc(l.note) : ''}</p>`;
+};
+const dlgCompl = p => {
+  envoi = null; const l = p.compl, d = docs[p.pid], v = d && !d.fin ? d : null;
+  dlgSupp({ ...(v ? { id: v.id, d: v.d } : {}), n: p.nom || v?.n || l.n, v: l.v, sem: l.sem, lu: { ...l, id: p.id } });
+};
 const dlgSupp = s => {
-  s = s || { n: '', v: {}, sem: 7 };
+  s = s || { n: '', v: {}, sem: 7 }; luSupp = s.lu?.id || null; parSupp = s.lu?.par || 1;
   const lignes = [...Object.entries(s.v), ['', '']].concat(Object.keys(s.v).length ? [] : [['', '']]);
-  ouvrir(`<form data-f="supp:${s.id || ''}"><h2 id="dlg-t">${s.id ? 'Modifier le complément' : 'Nouveau complément'}</h2><label>Nom<input id="su-n" value="${esc(s.n)}" required></label>
-  <div class="g2"><label>Prises par semaine<input id="su-s" inputmode="numeric" value="${s.sem}" required></label><label>Pris à cette dose depuis le<input id="su-d" type="date" max="${auj()}" value="${s.d || auj()}" required></label></div>
+  ouvrir(`<form data-f="supp:${s.id || ''}"><h2 id="dlg-t">${s.id ? 'Modifier le complément' : 'Nouveau complément'}</h2>${AUTO ? `<button type="button" class="sec" data-a="compl:${s.id || ''}">${s.lu ? 'Refaire la photo' : 'Photographier l\'étiquette'}</button>` : ''}${s.lu ? infoSupp(s.lu) : ''}<label>Nom<input id="su-n" value="${esc(s.n)}" required></label>
+  <div class="g2"><label>Prises par semaine<input id="su-s" inputmode="decimal" value="${String(s.sem).replace('.', ',')}" required></label><label>Pris à cette dose depuis le<input id="su-d" type="date" max="${auj()}" value="${s.d || auj()}" required></label></div>
+  ${s.lu ? `<label>Quantité à chaque prise (${esc(s.lu.u)})<input id="su-u" inputmode="decimal" value="${String(s.lu.par).replace('.', ',')}"></label><p class="sm mut">Si tu changes ce nombre, les quantités ci-dessous suivent.</p>` : ''}
   <div id="su-l" style="display:grid;gap:10px">${lignes.map(([k, q]) => ligneSupp(k, q)).join('')}</div><button type="button" class="sec" data-a="supplus">Ajouter un nutriment</button>
   ${pied(s.id && `suppr:${s.id}`, 'Enregistrer', 'Arrêter')}</form>`);
 };
@@ -313,7 +325,7 @@ const parEan = async ean => {
   try { const q = (await lireNet(OFF + 'api/v2/product/' + ean + '.json?fields=' + OFFCH)).product; if (q) p = duMagasin({ ...q, code: ean }); } catch { err = true; }
   if (dlg.firstChild !== jeton) return; // fermé entre-temps
   if (p?.n || p && Object.keys(p.o).length) { ONT.set(ean, p); return dlgProduit(p); }
-  ouvrir(`<div><h2 id="dlg-t">${err ? 'Pas de réponse' : 'Produit inconnu'}</h2><p>${err ? 'Open Food Facts ne répond pas. Vérifie ta connexion, puis réessaie.' : `Ce produit n'est pas dans Open Food Facts. ${AUTO ? 'Photographie' : 'Recopie'} son étiquette une fois : le prochain scan le retrouvera.`}</p><div class="row">${err ? `<button class="pri" data-a="ean:${ean}">Réessayer</button>` : ''}${AUTO ? `<button class="${err ? 'sec' : 'pri'}" data-a="etiq:${ean}:">Photographier l'étiquette</button>` : ''}<button class="${err || AUTO ? 'sec' : 'pri'}" data-a="neufean:${ean}">Saisir à la main</button><button class="sec" data-a="fermer">Annuler</button></div></div>`);
+  ouvrir(`<div><h2 id="dlg-t">${err ? 'Pas de réponse' : 'Produit inconnu'}</h2><p>${err ? 'Open Food Facts ne répond pas. Vérifie ta connexion, puis réessaie.' : `Ce produit n'est pas dans Open Food Facts. ${AUTO ? 'Photographie' : 'Recopie'} son étiquette une fois : le prochain scan le retrouvera.`}</p><div class="row">${err ? `<button class="pri" data-a="ean:${ean}">Réessayer</button>` : ''}${AUTO ? `<button class="${err ? 'sec' : 'pri'}" data-a="etiq:${ean}:">Photographier l'étiquette</button><button class="sec" data-a="compl:">C'est un complément</button>` : ''}<button class="${err || AUTO ? 'sec' : 'pri'}" data-a="neufean:${ean}">Saisir à la main</button><button class="sec" data-a="fermer">Annuler</button></div></div>`);
 };
 const magasin = async () => {
   const z = $('#mag'), q = $('#rech').value.trim(); z.innerHTML = '<p class="mut" role="status">Recherche dans Open Food Facts…</p>';
@@ -365,14 +377,14 @@ const scanner = async () => {
 /* ---------- Photo d'un plat, estimée par Claude sur le PC (relais) ---------- */
 const PHOTO = !!NATIF?.partager; // à partir de l'APK 1.3
 const AUTO = !!NATIF?.relie; // à partir de l'APK 1.5 : la photo part au PC et la réponse revient toute seule
-let image = null, plat = null, envoi = null, etq = null, suite = null; // envoi : photo dont cette fenêtre attend la réponse ; etq : {ean, pid, n} si c'est une étiquette ; suite : à ouvrir une fois relié au PC
+let image = null, plat = null, envoi = null, etq = null, suite = null; // envoi : photo dont cette fenêtre attend la réponse ; etq : {ean, pid, n} si c'est une étiquette, avec c si c'est un complément ; suite : à ouvrir une fois relié au PC
 const dlgPhoto = async (e = null) => {
   if (AUTO && !NATIF.relie()) { dlgRelais(); suite = () => dlgPhoto(e); return; }
   etq = e;
   image = null; envoi = null;
-  ouvrir(`<form data-f="photo"><h2 id="dlg-t">${e ? 'Photo de l\'étiquette' : 'Photo du plat'}</h2><div class="viseur"><video id="ph-v" playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video><img id="ph-i" alt="Photo du plat" hidden></div><p id="ph-e" class="sm mut" role="status"></p><p class="sm mut">${e ? 'Cadre le tableau des valeurs nutritionnelles, bien droit, net et sans reflet. Si la liste d\'ingrédients tient aussi dans l\'image, c\'est encore mieux.' : 'Pose ta main à plat à côté de l\'assiette, à la même hauteur : elle sert d\'échelle.'}</p>
-  <div class="row"><button type="button" class="pri" id="ph-p" data-a="prise">Prendre la photo</button><button type="button" class="sec" id="ph-r" data-a="${e ? `etiq:${e.ean}:${e.pid}` : 'photo'}" hidden>Refaire</button><button type="button" class="sec" data-a="galerie">Choisir une image</button><input type="file" accept="image/*" id="ph-f" hidden></div>
-  ${e ? `<label>Nom du produit (facultatif)<input id="ph-t" maxlength="80" autocomplete="off" value="${esc(e.n)}" placeholder="Ex. : tofu fumé Intermarché"></label>` : `<label>Ce que c'est<input id="ph-t" maxlength="300" autocomplete="off" placeholder="Ex. : curry de pois chiches, riz, lait de coco"></label>
+  ouvrir(`<form data-f="photo"><h2 id="dlg-t">${e ? 'Photo de l\'étiquette' : 'Photo du plat'}</h2><div class="viseur"><video id="ph-v" playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video><img id="ph-i" alt="Photo du plat" hidden></div><p id="ph-e" class="sm mut" role="status"></p><p class="sm mut">${e?.c ? 'Cadre le tableau des vitamines et le conseil d\'utilisation (« 1 gélule par jour »), net et sans reflet. Boîte ronde : tourne-la pour que le tableau soit bien en face.' : e ? 'Cadre le tableau des valeurs nutritionnelles, bien droit, net et sans reflet. Si la liste d\'ingrédients tient aussi dans l\'image, c\'est encore mieux.' : 'Pose ta main à plat à côté de l\'assiette, à la même hauteur : elle sert d\'échelle.'}</p>
+  <div class="row"><button type="button" class="pri" id="ph-p" data-a="prise">Prendre la photo</button><button type="button" class="sec" id="ph-r" data-a="${e?.c ? 'compl:' + e.pid : e ? `etiq:${e.ean}:${e.pid}` : 'photo'}" hidden>Refaire</button><button type="button" class="sec" data-a="galerie">Choisir une image</button><input type="file" accept="image/*" id="ph-f" hidden></div>
+  ${e ? `<label>Nom du ${e.c ? 'complément' : 'produit'} (facultatif)<input id="ph-t" maxlength="80" autocomplete="off" value="${esc(e.n)}" placeholder="${e.c ? 'Ex. : B12 en gélules' : 'Ex. : tofu fumé Intermarché'}"></label>` : `<label>Ce que c'est<input id="ph-t" maxlength="300" autocomplete="off" placeholder="Ex. : curry de pois chiches, riz, lait de coco"></label>
   <label>Poids mangé en grammes (si tu le connais)<input id="ph-g" inputmode="decimal" autocomplete="off"></label>`}
   ${AUTO ? `<p id="ph-a" class="sm" role="status"></p><button class="pri" id="ph-ok">${e ? 'Lire l\'étiquette' : 'Analyser'}</button>` : `<button class="pri">Envoyer à Claude</button><p class="sm mut">Ton appli Claude s'ouvre avec la photo et le texte : envoie, copie la réponse, puis reviens ici.</p><button type="button" class="pri" data-a="coller">Coller la réponse</button>`}
   <button type="button" class="sec" id="ph-x" data-a="fermer">Annuler</button></form>`);
@@ -396,13 +408,14 @@ const dlgRelais = () => {
   <p id="re-e" class="sm" role="status"></p><button class="pri" id="re-ok">Relier</button>
   <div class="row"><button type="button" class="sec" data-a="fermer">Fermer</button>${r ? '<button type="button" class="dang" style="margin-left:auto" data-a="delier">Ne plus relier</button>' : ''}</div></form>`);
 };
-const ERR = { claude: 'Claude Code est introuvable sur ton PC.', connexion: 'Claude Code n\'est plus connecté à ton compte sur le PC. Reconnecte-le, puis réessaie.', compte: 'Claude Code utilise un compte payant à l\'usage sur le PC. Je n\'ai rien envoyé.', limite: 'Tu as atteint la limite de ton compte Claude. Réessaie plus tard.', echec: 'Claude n\'a pas pu analyser cette photo.', lecture: 'La réponse de Claude est inutilisable. Réessaie, ou précise ce que c\'est.', etiquette: 'Je n\'ai pas pu lire le tableau. Refais la photo de plus près, bien droite et sans reflet.' };
-const attentes = () => { if (!AUTO) return []; try { return JSON.parse(NATIF.attentes()).map(p => { if (p.txt == null) return p; const e = p.type === 'etq', l = e ? C.lireEtiq(p.txt) : C.lirePlat(p.txt); return l.err ? { ...p, err: e ? 'etiquette' : 'lecture' } : { ...p, [e ? 'fiche' : 'plat']: l }; }); } catch { return []; } };
-const ouEn = p => p.err ? ERR[p.err] || ERR.echec : p.plat ? 'Estimation prête' : p.fiche ? 'Fiche prête à vérifier' : p.vu ? 'Claude regarde ta photo…' : p.envoye ? 'Envoyée. En attente de ton PC.' : 'Envoi en cours…';
-const vAttentes = () => { const l = attentes(); return l.length ? `<section class="bloc" style="padding-bottom:16px"><div class="carte"><h2>Photos envoyées</h2><ul>${l.map(p => `<li class="attente"><div><b>${esc(p.plat?.n || p.nom || p.fiche?.n || (p.type === 'etq' ? 'Étiquette en photo' : 'Plat en photo'))}</b><p class="sm mut">${p.type === 'etq' ? 'Étiquette de produit' : `${dateFr(p.d, { weekday: 'short', day: 'numeric', month: 'short' })}, ${esc((REPAS.find(r => r[0] === p.r) || REPAS[1])[1].toLowerCase())}`}. ${esc(ouEn(p))}</p></div><div class="row">${p.plat || p.fiche ? `<button class="pri" data-a="voir:${esc(p.id)}">Voir</button>` : p.err && !['lecture', 'etiquette'].includes(p.err) ? `<button class="sec" data-a="relancer:${esc(p.id)}">Réessayer</button>` : ''}<button class="sec" data-a="oublier:${esc(p.id)}">Supprimer</button></div></li>`).join('')}</ul></div></section>` : ''; };
+const ERR = { claude: 'Claude Code est introuvable sur ton PC.', connexion: 'Claude Code n\'est plus connecté à ton compte sur le PC. Reconnecte-le, puis réessaie.', compte: 'Claude Code utilise un compte payant à l\'usage sur le PC. Je n\'ai rien envoyé.', limite: 'Tu as atteint la limite de ton compte Claude. Réessaie plus tard.', echec: 'Claude n\'a pas pu analyser cette photo.', lecture: 'La réponse de Claude est inutilisable. Réessaie, ou précise ce que c\'est.', etiquette: 'Je n\'ai pas pu lire le tableau. Refais la photo de plus près, bien droite et sans reflet.', vide: 'Ce complément ne contient rien que l\'appli suit (vitamines, minéraux, oméga-3, protéines).' };
+const LIRE = { etq: ['fiche', C.lireEtiq], cpl: ['compl', C.lireCompl] }, SANSREESSAI = ['lecture', 'etiquette', 'vide'];
+const attentes = () => { if (!AUTO) return []; try { return JSON.parse(NATIF.attentes()).map(p => { if (p.txt == null) return p; const e = LIRE[p.type], l = (e ? e[1] : C.lirePlat)(p.txt); return l.err ? { ...p, err: l.err === 'vide' ? 'vide' : e ? 'etiquette' : 'lecture' } : { ...p, [e ? e[0] : 'plat']: l }; }); } catch { return []; } };
+const ouEn = p => p.err ? ERR[p.err] || ERR.echec : p.plat ? 'Estimation prête' : p.fiche || p.compl ? 'Fiche prête à vérifier' : p.vu ? 'Claude regarde ta photo…' : p.envoye ? 'Envoyée. En attente de ton PC.' : 'Envoi en cours…';
+const vAttentes = () => { const l = attentes(); return l.length ? `<section class="bloc" style="padding-bottom:16px"><div class="carte"><h2>Photos envoyées</h2><ul>${l.map(p => `<li class="attente"><div><b>${esc(p.plat?.n || p.nom || p.fiche?.n || p.compl?.n || (p.type === 'cpl' ? 'Complément en photo' : p.type === 'etq' ? 'Étiquette en photo' : 'Plat en photo'))}</b><p class="sm mut">${p.type === 'cpl' ? 'Complément' : p.type === 'etq' ? 'Étiquette de produit' : `${dateFr(p.d, { weekday: 'short', day: 'numeric', month: 'short' })}, ${esc((REPAS.find(r => r[0] === p.r) || REPAS[1])[1].toLowerCase())}`}. ${esc(ouEn(p))}</p></div><div class="row">${p.plat || p.fiche || p.compl ? `<button class="pri" data-a="voir:${esc(p.id)}">Voir</button>` : p.err && !SANSREESSAI.includes(p.err) ? `<button class="sec" data-a="relancer:${esc(p.id)}">Réessayer</button>` : ''}<button class="sec" data-a="oublier:${esc(p.id)}">Supprimer</button></div></li>`).join('')}</ul></div></section>` : ''; };
 const analyser = () => {
   const id = uid(), nom = $('#ph-t').value.trim();
-  if (!NATIF.envoyer(JSON.stringify({ id, d: ui.d, nom, ...(etq ? { type: 'etq', r: ui.n === 'journal' && repasCible || '', ean: etq.ean, pid: etq.pid, texte: C.demandeEtiq(nom) } : { r: repasCible || 'dj', texte: C.demandePlat(nom, num($('#ph-g').value), ui.vegan, profil().main) }), image: image.split(',')[1] }))) return toast('Trop de photos en attente. Supprimes-en une dans le journal.');
+  if (!NATIF.envoyer(JSON.stringify({ id, d: ui.d, nom, ...(etq?.c ? { type: 'cpl', pid: etq.pid, texte: C.demandeCompl(nom) } : etq ? { type: 'etq', r: ui.n === 'journal' && repasCible || '', ean: etq.ean, pid: etq.pid, texte: C.demandeEtiq(nom) } : { r: repasCible || 'dj', texte: C.demandePlat(nom, num($('#ph-g').value), ui.vegan, profil().main) }), image: image.split(',')[1] }))) return toast('Trop de photos en attente. Supprimes-en une dans le journal.');
   envoi = id; $('#ph-ok').hidden = $('#ph-r').hidden = true; $('#ph-x').textContent = 'Continuer sans attendre'; $('#ph-a').textContent = 'Envoi en cours…';
 };
 // L'aliment proche complète les vitamines : il doit porter le bon nom et avoir à peu près les mêmes calories et protéines
@@ -710,8 +723,9 @@ window.appli = {
   // L'état d'une photo envoyée a changé
   relais: () => {
     const p = envoi && $('#ph-a') && attentes().find(x => x.id === envoi);
-    if (!p) { if (!dlg.open && ui.tab === 'nutrition' && ['journal', 'produits'].includes(ui.n)) rafraichir(); return; }
+    if (!p) { if (!dlg.open && ui.tab === 'nutrition' && ['journal', 'produits', 'supp'].includes(ui.n)) rafraichir(); return; }
     if (p.fiche) return dlgFiche(p);
+    if (p.compl) return dlgCompl(p);
     if (p.plat) return dlgPlat({ ...p.plat, id: p.id });
     $('#ph-a').textContent = ouEn(p) + (p.err || p.vu ? '' : ' S\'il est éteint, tu peux fermer : la photo attendra.');
     if (p.err) { NATIF.oublier(p.id); envoi = null; $('#ph-ok').hidden = $('#ph-r').hidden = false; $('#ph-ok').textContent = 'Réessayer'; $('#ph-x').textContent = 'Annuler'; }
@@ -740,9 +754,10 @@ const A = {
   supp: id => dlgSupp(id ? docs[id] : null), preset: i => { const [n, v, sem] = PRESETS[i]; dlgSupp({ n, v, sem }); }, supplus: () => $('#su-l').insertAdjacentHTML('beforeend', ligneSupp()),
   suppr: id => { put(id, { ...docs[id], fin: auj() }); fermer(); },
   produit: id => dlgProduit(id ? docs[id] : null), base: id => { baseProd = id || null; $('#pr-br').innerHTML = ''; $('#pr-b').value = ''; montrerBase(); }, supprprod: id => { put(id, { ...docs[id], off: true }); fermer(); },
+  compl: pid => dlgPhoto({ c: true, ean: '', pid, n: ($('#su-n') || $('#ph-t'))?.value.trim() || '' }),
   photo: () => dlgPhoto(), etiq: (ean, pid) => dlgPhoto({ ean, pid, n: ($('#pr-n') || $('#ph-t'))?.value.trim() || '' }), prise: () => { const v = $('#ph-v'); v.videoWidth ? garderImage(v, v.videoWidth, v.videoHeight) : toast('L\'image arrive, réessaie dans un instant.'); }, galerie: () => $('#ph-f').click(), coller: () => NATIF.coller(),
   relais: () => { repasCible = null; dlgRelais(); }, delier: () => { NATIF.delier(); toast('Téléphone détaché du PC'); fermer(); },
-  voir: id => { const p = attentes().find(x => x.id === id); if (p?.fiche) return dlgFiche(p); if (!p?.plat) return; ui.d = p.d; repasCible = p.r; dlgPlat({ ...p.plat, id }); }, relancer: id => { NATIF.relancer(id); rendre(); }, oublier: id => { NATIF.oublier(id); rendre(); },
+  voir: id => { const p = attentes().find(x => x.id === id); if (p?.fiche) return dlgFiche(p); if (p?.compl) return dlgCompl(p); if (!p?.plat) return; ui.d = p.d; repasCible = p.r; dlgPlat({ ...p.plat, id }); }, relancer: id => { NATIF.relancer(id); rendre(); }, oublier: id => { NATIF.oublier(id); rendre(); },
   scan: scanner, lampe: async () => { const b = $('#sc-l'), on = b.getAttribute('aria-pressed') !== 'true'; try { await flux.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }); b.setAttribute('aria-pressed', on); b.textContent = on ? 'Éteindre' : 'Lampe'; } catch { toast('La lampe ne répond pas.'); } }, magasin, ean: parEan, neufean: e => dlgProduit({ n: '', o: {}, ean: e }), majok: () => { sauver(true); NATIF.appliquer(); }, majver: () => { const r = $('#maj-r').value.trim(); if (!NATIF.depot(r)) return toast('Écris-le sous la forme compte/depot.'); toast(r ? 'Recherche de mise à jour…' : 'Mises à jour coupées'); },
   libre: () => nouvelle('Séance du ' + dateFr(auj(), { weekday: 'long' }), []), lancer: id => { const t = docs[id]; if (dlg.open) fermer(); nouvelle(t.n, t.x.map(x => ({ e: x.e, r: x.r, sets: Array.from({ length: Math.max(1, +x.s || 1) }, () => ({})) })), id); },
   reprendre: id => { if (dlg.open) fermer(); brouillon = clone(docs[id]); rendre(); scrollTo(0, 0); }, quitter: () => { sauver(true); brouillon = null; rendre(); },
@@ -808,7 +823,7 @@ const F = {
     const c = { n: $('#su-n').value.trim(), v, sem, d: $('#su-d').value || auj() }, vieux = docs[id];
     // Nouvelle date de début : l'ancienne dose reste comptée avant.
     if (vieux && vieux.d < c.d) { put(id, { ...vieux, fin: c.d }); id = ''; }
-    id ||= 'c-' + uid(); if (put(id, { k: 'c', id, ...c })) fermer();
+    id ||= 'c-' + uid(); if (!put(id, { k: 'c', id, ...c })) return; if (luSupp) NATIF.oublier(luSupp); fermer(); toast('Complément enregistré');
   },
   produit: id => {
     const o = {}; for (const k of [...ETIQ.map(e => e[0]), ...PLUSN]) { const v = num($('#pr-' + k).value); if (v != null && v >= 0) o[k] = v; }
@@ -827,6 +842,10 @@ const F = {
   }
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const [n, ...a] = b.dataset.a.split(':'); if (n !== 'mus' && n !== 'exo') cacheExos = null; A[n](...a, ...(n === 'mus' ? [null, b] : [])); });
+document.addEventListener('change', e => {
+  if (e.target.id !== 'su-u') return; const n = num(e.target.value); if (!(n > 0)) { e.target.value = String(parSupp).replace('.', ','); return; }
+  $$('.su input').forEach(i => { const q = num(i.value); if (q > 0) i.value = +(q * n / parSupp).toPrecision(6); }); parSupp = n;
+});
 document.addEventListener('submit', e => { e.preventDefault(); const [n, ...a] = e.target.dataset.f.split(':'); cacheExos = null; F[n](...a); });
 let tr; document.addEventListener('input', e => {
   const t = e.target;
