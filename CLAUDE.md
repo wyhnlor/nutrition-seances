@@ -2,11 +2,12 @@
 
 Appli Android en français (tutoiement) : HTML/CSS/JS sans dépendance, affichée dans une WebView.
 
-- `app.js` interface et données, `calc.js` calculs, `scan.js` codes-barres, `app.css`, `foods.json` (Ciqual 2020 et USDA).
+- `app.js` interface et données, `calc.js` calculs, `coach.js` conseils sur les programmes, `scan.js` codes-barres, `app.css`, `foods.json` (Ciqual 2020 et USDA).
 - `window.Natif` est le pont Java (`android/src`). Sans lui, la page marche dans un navigateur avec `localStorage`.
 - Photo d'un plat (APK 1.5) : sans clé payante. `Relais.java` chiffre la photo et la dépose sur ntfy.sh ; `relais/relais.js`, lancé avec la session Windows par `relais/installer.ps1`, la fait lire par Claude Code (`claude -p`, compte claude.ai, aucun outil) et renvoie la réponse chiffrée. Le code partagé et l'état sont dans `relais/etat/`, jamais dans le dépôt. Le chiffrement doit rester identique dans les deux fichiers. Demande et lecture dans `calc.js` (`demandePlat`, `lirePlat` ; étiquette d'un produit : `demandeEtiq`, `lireEtiq`, photo marquée `type: 'etq'`, puis `dlgFiche` dans `app.js` ; étiquette d'un complément : `demandeCompl`, `lireCompl`, `type: 'cpl'`, puis `dlgCompl`, les unités étant converties dans `calc.js`). Après une modification de `relais.js`, relancer le relais.
 - Progression : `conseil` dans `calc.js` monte le poids au-delà de 10 répétitions (ou du haut de l'objectif s'il exclut 10).
 - Objectif en direct : `suivant` dans `calc.js` donne la série suivante d'après celle qu'on vient de cocher (`cibleDe`, `majCibles` dans `app.js`) ; `profil.dyn === false` le coupe.
+- Coach (`coach.js`, sans réseau) : `analyser` compare les programmes aux études de `ETUDES` (résumés relus sur PubMed : ne rien y ajouter sans les avoir lus) et propose des modifications, chacune gardée seulement si la note globale (`note`) s'améliore. Écran `dlgCoach` et `accepter` dans `app.js` ; conseils refusés dans `profil.coach.non`.
 - Repos : `Minuteur.java` (APK 1.6) sonne même appli fermée ; réglages `profil.repos` (secondes) et `profil.rm` (`appli`, `tel`, `non`).
 - Enchaînement des programmes : `enchaine` dans `calc.js` (vert = fait dans ce tour, bleu = prochain) ; ordre dans `o`, `hors: true` pour exclure un programme ; jours d'entraînement dans `profil.jours` (0 = dimanche), projetés par `planning` dans le calendrier.
 - Ne jamais changer les identifiants ni la forme des données (`profil`, `j-<date>`, `p- r- c- e- t- s-`) : le téléphone contient de vraies données.

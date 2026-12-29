@@ -538,11 +538,76 @@ const vCalendrier = c => {
   <p class="sm mut" style="margin-top:10px"><span class="pt fait"></span> fait &nbsp; <span class="pt suiv"></span> à faire. ${js.length ? 'Si tu sautes un jour, la suite se décale toute seule.' : 'Touche les lettres des jours où tu t\'entraînes : la suite de tes séances se placera dans le calendrier.'}</p></section>`;
 };
 const vChaine = (c, on) => c.P.length ? `<section class="bloc"><h2>Mon enchaînement</h2><div class="chaine">${c.P.map((p, i) => { const enc = on && c.rang(on) === i, e = enc ? 'suiv' : i === c.suiv && !(on && c.rang(on) >= 0) ? 'suiv' : c.faits.has(i) ? 'fait' : ''; return `<button class="${e}" data-a="${enc ? 'reprendre:' + on.id : 'voirprog:' + p.id}"><b>${esc(p.n)}</b><small>${enc ? 'En cours' : e === 'suiv' ? 'À faire' : e ? '✓ Fait le ' + court(c.faits.get(i)) : 'Ensuite'}</small></button>`; }).join('')}</div></section>` : '';
+/* ---------- Coach : conseils tirés d'études, à accepter ou refuser ---------- */
+const K = window.Coach, JOURS = Object.fromEntries(JS.map(([k, , n]) => [k, n]));
+let coach = null, cleCoach = '', idee = {}, annule = null; // idee : proposition affichée pour chaque conseil ; annule : documents d'avant la dernière modification acceptée
+const refus = () => profil().coach?.non || {};
+const faireCoach = () => {
+  const P = programmes().filter(p => !p.hors && p.x.length), l = seances().filter(s => !s.on), js = profil().jours || [], du = C.plus(auj(), -28), rec = l.filter(s => s.d > du);
+  const cle = JSON.stringify([P, js, profil().repos, profil().rm, l.length, l[0]?.d, l[0]?.id]); if (coach && cle === cleCoach) return coach;
+  // Sans jours choisis : le rythme des 4 dernières semaines, sinon une fois chaque programme par semaine
+  const reel = rec.length >= 4 && l.at(-1).d <= du ? Math.round(rec.length / 4) : 0, n = Math.min(7, Math.max(1, js.length || reel || P.length));
+  const jours = js.length ? js : { 1: [1], 2: [1, 4], 3: [1, 3, 5], 4: [1, 2, 4, 5], 5: [1, 2, 3, 4, 5], 6: [1, 2, 3, 4, 5, 6], 7: [1, 2, 3, 4, 5, 6, 0] }[n];
+  const ids = new Set(P.flatMap(p => p.x.map(x => x.e))), baisses = suivis().filter(o => ids.has(o.e.id)).map(o => ({ id: o.e.id, d: o.h.at(-1).d, ...C.verdict(o.h, cleRef(o.e, o.h)) })).filter(b => b.v === 'baisse' && b.d > du);
+  const etat = { P, jours, choisis: !!js.length, repos: profil().rm === 'non' ? null : dureeRepos() };
+  cleCoach = cle; idee = {}; return coach = { etat, n, reel, ...K.analyser(etat, exo, [...exos().values()].filter(e => !e.off && e.m1?.length), baisses) };
+};
+const aVoir = c => c.avis.filter(a => !refus()[a.cle]);
+const nomE = id => esc(exo(id)?.n || '?'), sr = n => f(K.arr(n), 1) + ' série' + (n >= 2 ? 's' : '');
+const texteModif = (m, E) => {
+  const P = E.P, p = esc(P[m.p]?.n), l = P[m.p]?.x[m.i], rep = (s, r, e) => `${s} × ${esc(r)}${exo(e)?.type === 's' ? ' s' : ''}`;
+  return { sets: () => `<b>${p}</b> : ${nomE(l.e)}, passe de ${K.series(l)} à <b>${m.s} séries</b>`, reps: () => `<b>${p}</b> : ${nomE(l.e)}, passe de ${esc(l.r || '8-12')} à <b>${esc(m.r)} répétitions</b>, en montant le poids`,
+    ajout: () => `<b>${p}</b> : ajoute <b>${nomE(m.e)}</b>, ${rep(m.s, m.r, m.e)}`, remplace: () => `<b>${p}</b> : remplace ${nomE(l.e)} par <b>${nomE(m.e)}</b>, ${rep(m.s, m.r, m.e)}`,
+    depl: () => `Déplace <b>${nomE(l.e)}</b> de ${p} vers <b>${esc(P[m.q].n)}</b>`, echange: () => m.contenu ? `Échange le contenu de <b>${p}</b> et de <b>${esc(P[m.q].n)}</b>` : `Inverse <b>${p}</b> et <b>${esc(P[m.q].n)}</b> dans ton enchaînement`,
+    tri: () => `<b>${p}</b> : fais ${nomE(P[m.p].x[m.o.find((k, i) => k !== i)].e)} plus tôt`, jours: () => `Entraîne-toi le <b>${JS.filter(j => m.j.includes(j[0])).map(j => j[2]).join(', ')}</b>`, repos: () => `Minuteur de repos : passe à <b>${minSec(m.s)}</b>` }[m.t]();
+};
+const texteAvis = (a, E) => {
+  const m = a.m?.toLowerCase(), P = E.P;
+  return { recup: () => [a.a === a.b ? `${esc(P[a.a].n)} deux jours de suite` : `Peu de repos entre ${esc(P[a.a].n)} et ${esc(P[a.b].n)}`, `${a.memes.length ? 'Tu refais ' + a.memes.slice(0, 3).map(nomE).join(', ') + ' le lendemain. ' : ''}${a.mus.length ? `Muscles bien chargés les deux jours : ${a.mus.join(', ').toLowerCase()}. ` : ''}Ça n'empêche pas de progresser, mais tu risques d'être moins fort le deuxième jour, surtout si tu vas à l'échec. Dans tous les cas, garde une petite marge avant l'échec le premier jour.`],
+    seance: () => [`${a.m} : ${sr(a.v)} dans ${esc(P[a.p].n)}`, `Au-delà d'environ ${K.SEANCE} séries pour un muscle dans la même séance, les suivantes ne rapportent presque plus rien. Mieux vaut les faire un autre jour.`],
+    bas: () => [`${a.m} : ${sr(a.v)} par semaine`, `Le repère est d'au moins ${K.BAS} séries par semaine pour bien développer un muscle. Les exercices où il aide seulement comptent pour une demi-série.`],
+    haut: () => [`${a.m} : ${sr(a.v)} par semaine`, 'Au-dessus de 20 séries, le gain devient faible et la fatigue continue de monter. Si tu progresses et récupères bien, tu peux garder ce volume.'],
+    freq: () => [`${a.m} : une seule séance par semaine`, 'Pour le volume du muscle, ça ne change presque rien. Pour la force, deux séances par semaine marchent mieux.'],
+    ordre: () => [`${nomE(a.gros)} passe après ${nomE(a.petit)}`, `Dans ${esc(P[a.p].n)}, ${nomE(a.petit)} fatigue déjà le muscle. Pour gagner en force sur ${nomE(a.gros)}, fais-le en premier. Si tu vises seulement le muscle, l'ordre n'a pas d'importance.`],
+    reps: () => ['Aucun exercice lourd', 'Tous tes gros exercices visent plus de 8 répétitions. C\'est très bien pour le muscle. Si tu veux aussi gagner en force, passes-en un en plus lourd.'],
+    repos: () => [`Repos court : ${minSec(a.v)} entre les séries`, 'Un peu plus de repos aide à garder tes répétitions d\'une série à l\'autre.'],
+    baisse: () => ['Exercices en baisse', a.l.map(b => `${nomE(b.id)} (−${f(Math.abs(b.e), 1)} %)`).join(', ') + '. Vérifie d\'abord ton sommeil et tes calories, et arrête-toi un peu avant l\'échec pendant une ou deux semaines. Une semaine d\'arrêt complet n\'est pas une solution prouvée.'] }[a.sujet]();
+};
+const carteAvis = (a, E) => {
+  const [t, p] = texteAvis(a, E), n = a.modifs.length, i = (idee[a.cle] || 0) % (n || 1), r = a.modifs[i], v = r?.apres?.v;
+  return `<article class="carte avis"><h3>${t}</h3><p>${p}</p>
+  ${r ? `<div class="monte">${texteModif(r.m, E)}.${v != null ? `<br><span class="sm">${a.sujet === 'freq' ? `${a.m} : ${f(v, 1)} fois par semaine` : `${a.m} : ${f(K.arr(a.v), 1)} → ${sr(v)} ${a.sujet === 'seance' ? 'dans cette séance' : 'par semaine'}`}</span>` : ''}</div>` : ''}
+  <div class="row">${r ? `<button class="pri" data-a="coachoui:${esc(a.cle.replaceAll(':', '|'))}">Accepter</button>` : ''}${n > 1 ? `<button class="sec" data-a="coachidee:${esc(a.cle.replaceAll(':', '|'))}">Autre idée (${i + 1}/${n})</button>` : ''}<button class="sec" data-a="coachnon:${esc(a.cle.replaceAll(':', '|'))}">${r ? 'Refuser' : 'Compris'}</button></div>
+  <details><summary>Ce que disent les études</summary>${a.etudes.map(k => K.ETUDES[k]).map(([q, rv, dit, id]) => `<p class="sm"><b>${q}</b>, ${rv}. ${dit} <span class="mut">PubMed ${id}</span></p>`).join('')}</details></article>`;
+};
+const MAXAVIS = 5;
+const dlgCoach = (haut = 0) => {
+  const c = faireCoach(), E = c.etat, l = aVoir(c), nr = Object.keys(refus()).length, js = profil().jours || [], ech = 25;
+  ouvrir(`<div><div class="row sp"><h2 id="dlg-t">Analyse de mes programmes</h2><button class="sec" data-a="fermer">Fermer</button></div>
+  ${annule ? '<div class="monte row sp"><span>Modification enregistrée.</span><button class="sec" data-a="coachannule">Annuler la modification</button></div>' : ''}
+  <p class="sm mut">${js.length ? `Calculé sur tes ${c.n} jour${c.n > 1 ? 's' : ''} d'entraînement par semaine.` : `<b>Choisis tes jours d'entraînement pour une analyse plus juste.</b> En attendant, je compte ${c.n} séance${c.n > 1 ? 's' : ''} par semaine${c.reel ? ', ton rythme des 4 dernières semaines' : ''}, et les jours de repos sont supposés.`}</p>
+  <div class="cal">${JS.map(([k, t, n]) => `<button class="cs" data-a="coachjour:${k}" aria-pressed="${js.includes(k)}" aria-label="Je m'entraîne le ${n}">${t}</button>`).join('')}</div>
+  ${l.some(a => a.sujet === 'bas') ? '<p class="sm">Si tu ajoutes des séries, vas-y par étapes : une ou deux modifications par semaine, pas tout d\'un coup.</p>' : ''}
+  ${l.length ? l.slice(0, MAXAVIS).map(a => carteAvis(a, E)).join('') + (l.length > MAXAVIS ? `<p class="sm mut">Et ${l.length - MAXAVIS} autre${l.length > MAXAVIS + 1 ? 's' : ''} ensuite, du plus au moins utile.</p>` : '') : '<p><b>Rien à changer.</b> Tes programmes suivent les repères des études. Le plus important maintenant : être régulier et augmenter les poids petit à petit.</p>'}
+  <details><summary>Mes séries prévues par semaine</summary><div style="margin-top:8px">${K.SUIVIS.map(m => { const v = c.s?.vol[m] || 0; return `<div class="vb"><span>${m}</span><span class="p"><i style="width:${Math.min(100, v / ech * 100)}%"></i></span><b>${f(K.arr(v), 1)}</b></div>`; }).join('')}</div><p class="sm mut">La zone verte va de 10 à 20 séries.</p></details>
+  ${nr ? `<button class="sec" data-a="coachrevoir">Revoir les conseils refusés (${nr})</button>` : ''}
+  <p class="sm mut">Ce sont des repères moyens, pas une prescription : ta forme et tes progrès passent avant. En cas de douleur, demande à un professionnel de santé.</p></div>`);
+  dlg.scrollTop = haut;
+};
+const trouve = k => { const c = faireCoach(), a = c.avis.find(a => a.cle === k.replaceAll('|', ':')); return { c, a, r: a?.modifs[(idee[a.cle] || 0) % (a.modifs.length || 1)] }; };
+const accepter = k => {
+  const { c, r } = trouve(k); if (!r) return; const av = c.etat, ap = K.appliquer(av, r.m), avant = {}, ecrit = (id, v) => { avant[id] ??= clone(docs[id] || null); return put(id, v); };
+  for (const p of ap.P) { const vieux = av.P.find(q => q.id === p.id); if (JSON.stringify(vieux.x) !== JSON.stringify(p.x)) ecrit(p.id, { ...clone(docs[p.id]), x: clone(p.x) }); }
+  if (r.m.t === 'echange' && !r.m.contenu) { const l = programmes().map(p => p.id), i = l.indexOf(av.P[r.m.p].id), j = l.indexOf(av.P[r.m.q].id); [l[i], l[j]] = [l[j], l[i]]; l.forEach((id, o) => { if (docs[id].o !== o) ecrit(id, { ...clone(docs[id]), o }); }); }
+  if (r.m.t === 'jours') ecrit('profil', { ...clone(profil()), k: 'profil', jours: r.m.j }); if (r.m.t === 'repos') ecrit('profil', { ...clone(profil()), k: 'profil', repos: r.m.s });
+  annule = avant; dlgCoach(); toast('Programme modifié');
+};
+const vCoach = t => { if (!t.some(p => !p.hors && p.x.length)) return ''; const n = aVoir(faireCoach()).length; return `<div class="carte avis" style="margin-top:14px"><h3>Coach</h3><p>${n ? `${n} amélioration${n > 1 ? 's' : ''} possible${n > 1 ? 's' : ''} d'après les études : repos, nombre de séries, équilibre.` : 'Tes programmes suivent les repères des études.'}</p><div class="row"><button class="${n ? 'pri' : 'sec'}" data-a="coach">${n ? 'Voir les conseils' : 'Voir l\'analyse'}</button></div></div>`; };
 const vSeances = () => {
   const l = seances(), on = l.find(s => s.on), t = programmes(), c = chaine(), suiv = c.P[c.suiv], fin = l.filter(s => !s.on);
   return `<section class="band"><div class="in" style="padding-top:20px"><h1>${on ? 'Séance en cours' : suiv ? 'Prochaine séance : ' + esc(suiv.n) : 'Prêt pour ta séance ?'}</h1><div class="row" style="margin-top:16px">${on ? `<button class="pri" style="background:var(--acc);color:#1d0d02" data-a="reprendre:${on.id}">Reprendre « ${esc(on.n)} »</button>` : ''}${!on && suiv ? `<button class="pri" style="background:var(--acc);color:#1d0d02" data-a="lancer:${suiv.id}">Commencer</button>` : ''}<button class="${on || suiv ? 'sec' : 'pri'}" ${on || suiv ? '' : 'style="background:var(--acc);color:#1d0d02"'} data-a="libre">Séance libre</button></div></div></section>
   ${vChaine(c, on)}${vCalendrier(c)}
-  <section class="bloc"><div class="row sp"><h2>Mes programmes</h2><button class="sec" data-a="prog:">Nouveau programme</button></div>
+  <section class="bloc"><div class="row sp"><h2>Mes programmes</h2><button class="sec" data-a="prog:">Nouveau programme</button></div>${vCoach(t)}
   ${t.length ? `<div class="g2" style="margin-top:14px">${t.map(p => `<article class="carte"><div class="row sp"><h3>${esc(p.n)}</h3><div class="row" style="gap:2px">${p === t[0] ? '' : `<button class="ico" data-a="tmonte:${p.id}" aria-label="Avancer ${esc(p.n)} dans l'enchaînement">↑</button>`}<button class="sec" data-a="prog:${p.id}">Modifier</button></div></div>${p.hors ? '<p class="sm mut">Hors de l\'enchaînement</p>' : ''}<p class="mut sm" style="margin-top:6px">${p.x.map(x => `${esc(exo(x.e)?.n || '?')} ${x.s} × ${esc(x.r || '–')}`).join(' · ')}</p></article>`).join('')}</div>` : '<p class="mut" style="margin-top:8px">Un programme, c\'est ta séance type (Push, Jambes…) avec ses exercices et leur nombre de séries. Crée-en un par jour (Jour 1, Jour 2…) : ils s\'enchaînent ensuite tout seuls.</p>'}</section>
   <section class="bloc"><h2>Historique</h2>${fin.length ? `<p class="mut" style="margin-top:8px">Touche une séance pour la corriger : titre, exercices, répétitions.</p><ul class="liste">${fin.slice(0, 60).map(s => `<li><button class="li" data-a="reprendre:${s.id}"><span>${esc(s.n)}<small>${dateFr(s.d)} · ${s.x.map(x => esc(exo(x.e)?.n || '?')).slice(0, 4).join(', ')}${s.x.length > 4 ? '…' : ''}</small></span><span>${nbSets(s)} série${nbSets(s) > 1 ? 's' : ''}<small>${f(tonnage(s), 0)} kg</small></span></button></li>`).join('')}</ul>` : '<p class="mut" style="margin-top:8px">Tes séances terminées apparaîtront ici.</p>'}</section>`;
 };
@@ -779,6 +844,10 @@ const A = {
     if (l.length) return ouvrir(`<div><h2 id="dlg-t">${dateFr(d)}</h2><ul class="liste">${l.map(s => `<li><button class="li" data-a="reprendre:${s.id}"><span>${esc(s.n)}</span><span>${nbSets(s)} séries</span></button></li>`).join('')}</ul><button class="sec" data-a="fermer">Fermer</button></div>`);
     const c = chaine(), p = c.P[planning(c, d).get(d)]; if (p) A.voirprog(p.id);
   },
+  coach: () => { annule = null; dlgCoach(); }, coachoui: accepter, coachidee: k => { const { a } = trouve(k); idee[a.cle] = (idee[a.cle] || 0) + 1; dlgCoach(dlg.scrollTop); },
+  coachnon: k => { const h = dlg.scrollTop; reglage({ coach: { ...profil().coach, non: { ...refus(), [k.replaceAll('|', ':')]: auj() } } }); annule = null; dlgCoach(h); }, coachrevoir: () => { reglage({ coach: { ...profil().coach, non: {} } }); dlgCoach(); },
+  coachjour: k => { const j = profil().jours || []; reglage({ jours: j.includes(+k) ? j.filter(x => x !== +k) : [...j, +k] }); annule = null; dlgCoach(); },
+  coachannule: () => { for (const [id, v] of Object.entries(annule || {})) put(id, v); annule = null; dlgCoach(); toast('Modification annulée'); },
   mois: n => { const x = C.jour(ui.mois); ui.mois = C.iso(new Date(x.getFullYear(), x.getMonth() + +n, 1, 12)); rendre(); },
   jsem: k => { const j = profil().jours || []; reglage({ jours: j.includes(+k) ? j.filter(x => x !== +k) : [...j, +k] }); rendre(); },
   tmonte: id => { const l = programmes().map(p => p.id), i = l.indexOf(id); if (i < 1) return; [l[i - 1], l[i]] = [l[i], l[i - 1]]; l.forEach((k, o) => { if (docs[k].o !== o) put(k, { ...clone(docs[k]), o }); }); rendre(); },
