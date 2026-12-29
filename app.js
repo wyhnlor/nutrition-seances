@@ -84,10 +84,16 @@ const chargerAliments = async () => {
   const r = await (await fetch('foods.json')).json();
   base = r.map(([id, n, ray, v, x]) => { n = n.replace(/, pulpe(?=,)/, ''); return { id, n, ray, v, x, q: norm(n) }; });
   parCode = new Map(base.map(a => [a.id, a]));
+  // Les versions crues gardent leur identifiant : les repas déjà notés profitent de la correction
+  for (const c of C.pesesCrus(parCode)) {
+    const b = parCode.get(c.de); let a = parCode.get(c.id); if (!a) { a = { id: c.id, ray: b.ray, v: b.v, q: '' }; base.push(a); parCode.set(c.id, a); }
+    Object.assign(a, { n: c.n, x: c.x, q: norm(c.n) + (a.q ? ' ' + a.q : '') + ' sec', cru: true, cuit: c.de, k: c.k }); if (b) b.crue ||= c.id;
+  }
 };
 const aliment = id => parCode.get(id) || (docs[id] ? { ...docs[id], id, v: 1, perso: true } : null);
 const lignesDe = j => Object.values(j?.m || {}).flat().map(l => ({ l, x: aliment(l.f)?.x, g: l.g })).filter(l => l.x);
 const PORTIONS = [
+  [/\(poids (cru|sec)\)$/, [['1 petite portion', 60], ['1 portion', 80], ['1 grosse portion', 120]]],
   [/^huile/, [['1 c. à café', 5], ['1 c. à soupe', 10]]], [/^sel /, [['1 pincée', .5], ['1 c. à café', 5]]], [/levure alim|germe de ble|sesame, gr|lin, |chia|cacao/, [['1 c. à café', 4], ['1 c. à soupe', 10]]],
   [/spiruline|sechee ou desh/, [['1 c. à café', 3], ['1 feuille', 2.5]]], [/beurre de caca|tahin|confiture|sirop d|houmous|guacamole|margarine|ketchup|sauce|moutarde|harissa/, [['1 c. à café', 8], ['1 c. à soupe', 18]]],
   [/noix du bresil/, [['1 noix', 5]]], [/^(amande|noix|noisette|cacahuete|pistache|tournesol|pignon)/, [['1 poignée', 30]]], [/^boisson|^jus|^eau|^the|^cafe|biere|^vin|nectar/, [['1 verre', 200], ['1 bol', 300], ['1 bouteille', 500]]],
@@ -99,7 +105,7 @@ const PORTIONS = [
 ];
 const portions = a => a.por ? [[a.porN || '1 portion', a.por]] : (PORTIONS.find(([r]) => r.test(norm(a.n)))?.[1] || [['1 portion', 150]]);
 const REPAS = [['pd', 'Petit-déjeuner'], ['dj', 'Déjeuner'], ['dn', 'Dîner'], ['co', 'Encas / goûter']];
-const profil = () => docs.profil || {};
+const profil = () => docs.profil || {}, peseCru = () => profil().cru !== false;
 const supps = () => tous('c');
 
 /* Aliments végétaux proposés pour combler un manque : [code, grammes, portion] */
@@ -109,7 +115,7 @@ const IDEES = [['20589', 200, 'une assiette'], ['20587', 200, 'une assiette'], [
   ['17180', 5, 'une c. à café'], ['17110', 10, 'une c. à soupe'], ['9660', 10, 'une c. à soupe'], ['11009', 10, 'une c. à soupe'], ['18901', 250, 'un grand verre'], ['20037', 150], ['13013', 40], ['11014', 10], ['18100', 10], ['31074', 20, 'deux carrés']];
 const idees = k => {
   const i = C.IX[k];
-  return IDEES.map(([id, g, p]) => ({ a: aliment(id), g, p })).filter(o => o.a?.x[i] > 0).map(o => ({ ...o, q: o.a.x[i] * o.g / 100 })).sort((a, b) => b.q - a.q).slice(0, 4);
+  return IDEES.map(([id, g, p]) => { const a = aliment(id), c = peseCru() && a?.crue && aliment(a.crue); return c ? { a: c, g: Math.round(g / c.k / 5) * 5, c: g } : { a, g, p }; }).filter(o => o.a?.x[i] > 0).map(o => ({ ...o, q: o.a.x[i] * o.g / 100 })).sort((a, b) => b.q - a.q).slice(0, 4);
 };
 const CONSEIL = {
   b12: 'Sert aux globules rouges et au système nerveux. Aucun aliment végétal n\'en apporte de façon fiable (ni les algues, ni la spiruline) : en vegan, un complément ou des produits enrichis sont indispensables, tous les jours ou à forte dose une fois par semaine.',
@@ -224,7 +230,7 @@ const ligneBilan = (x, jours) => `<details class="n ${x.st}" id="n-${x.k}"><summ
   ${x.st === 'haut' && x.ul ? `<p>La limite de sécurité est de ${f(x.ul)} ${x.u} par jour. Vérifie tes compléments.</p>` : ''}
   ${x.sup ? `<p class="mut">Dont ${f(x.sup)} ${x.u} venant de tes compléments${x.k === 'b12' ? ' (équivalent réellement absorbable)' : ''}.</p>` : ''}
   ${(s => s.length ? `<p><b>Tes principales sources :</b> ${s.map(([n, q]) => `${esc(n)} (${f(q)} ${x.u}/j)`).join(', ')}.</p>` : '')(sources(x.i, jours))}
-  ${!x.max && !['b12', 'd', 'i', 'epa'].includes(x.k) && x.st !== 'haut' ? `<div><b>Pour en ajouter</b><ul class="liste">${idees(x.k).map(o => `<li><button class="li" data-a="idee:${o.a.id}:${o.g}"><span>${esc(o.a.n)}<small>${o.p ? o.p + ', ' : ''}${o.g} g · +${f(o.q)} ${x.u}</small></span><span class="plus">Ajouter</span></button></li>`).join('')}</ul></div>` : ''}
+  ${!x.max && !['b12', 'd', 'i', 'epa'].includes(x.k) && x.st !== 'haut' ? `<div><b>Pour en ajouter</b><ul class="liste">${idees(x.k).map(o => `<li><button class="li" data-a="idee:${o.a.id}:${o.g}"><span>${esc(o.a.n)}<small>${o.p ? o.p + ', ' : ''}${o.g} g${o.c ? ` (${o.c} g cuit)` : ''} · +${f(o.q)} ${x.u}</small></span><span class="plus">Ajouter</span></button></li>`).join('')}</ul></div>` : ''}
   ${['b12', 'd', 'i', 'epa'].includes(x.k) && x.st !== 'ok' ? '<div><button class="sec" data-a="sous:supp">Noter un complément</button></div>' : ''}</div></details>`;
 const sources = (i, jours) => {
   const m = {}; jours.forEach(j => j.lignes.forEach(({ l, x, g }) => { if (x[i] > 0) m[l.f] = (m[l.f] || 0) + x[i] * g / 100 / jours.length; }));
@@ -441,7 +447,7 @@ dlg.addEventListener('close', apresFermeture); // touche Échap
 dlg.addEventListener('click', e => { if (e.target === dlg) fermer(); });
 const pied = (sup, ok = 'Enregistrer', mot = 'Supprimer') => `<div class="row"><button class="pri">${ok}</button><button type="button" class="sec" data-a="fermer">Annuler</button>${sup ? `<button type="button" class="dang" style="margin-left:auto" data-a="${sup}">${mot}</button>` : ''}</div>`;
 
-const ALIAS = [[/\blaits? (de |d')?(soja|amande|avoine|riz|chataigne)/, 'boisson $2'], [/\b(yaourt|yogourt)s?( vegetal| vegan)?( au| de)? soja/, 'dessert soja fermente'], [/\b(yaourt|yogourt)s? (vegetal|vegan|coco)/, 'dessert vegetal fermente'], [/\bpst\b|soja texture/, 'proteine soja'], [/\bpatates?\b(?! douce)/, 'pomme de terre'], [/\b(steak|burger) (vegetal|vegan|soja)/, 'soja galette'], [/\bfromage (vegetal|vegan)/, 'vegetale type fromage'], [/\bcreme (de )?soja/, 'preparation soja creme'], [/\bpuree de cacahuetes?/, 'beurre cacahuete'], [/\blevure (maltee|nutritionnelle)/, 'levure alimentaire'],
+const ALIAS = [[/\bpates (completes?|integrales?)/, 'pates seches ble complet'], [/^pates cuites?$/, 'pates seches cuites'], [/\b(boites?|conserves?|bocal)\b/, 'appertise'], [/\blaits? (de |d')?(soja|amande|avoine|riz|chataigne)/, 'boisson $2'], [/\b(yaourt|yogourt)s?( vegetal| vegan)?( au| de)? soja/, 'dessert soja fermente'], [/\b(yaourt|yogourt)s? (vegetal|vegan|coco)/, 'dessert vegetal fermente'], [/\bpst\b|soja texture/, 'proteine soja'], [/\bpatates?\b(?! douce)/, 'pomme de terre'], [/\b(steak|burger) (vegetal|vegan|soja)/, 'soja galette'], [/\bfromage (vegetal|vegan)/, 'vegetale type fromage'], [/\bcreme (de )?soja/, 'preparation soja creme'], [/\bpuree de cacahuetes?/, 'beurre cacahuete'], [/\blevure (maltee|nutritionnelle)/, 'levure alimentaire'],
   [/\b(chou )?kale\b/, 'chou frise'], [/\b(graines?|pepins?) (de )?(courges?|potiron|citrouille)/, 'cucurbitacees graine'], [/\bporridge\b/, 'flocon avoine'], [/\bgranola\b/, 'muesli croustillant'], [/\bwraps?\b/, 'tortilla souple'], [/\bcoca( cola)?\b/, 'cola'], [/^(spaghettis?|pennes?|coquillettes?|macaronis?|fusillis?|tagliatelles?|farfalles?|linguines?)\b/, 'pates seches'], [/\bproteines? (en poudre|vegan|vegetales?)\b/, 'proteine poudre'], [/\bfeves? de soja\b/, 'edamame'], [/^pates( alimentaires)?$/, 'pates seches']];
 const VIDES = new Set('de d du des la le les l un une a au aux en et avec'.split(' ')), FIXES = new Set('noix mais ananas radis pois anis cassis riz houmous couscous'.split(' '));
 const racine = m => FIXES.has(m) ? m : m.length > 3 ? m.replace(/[sx]$/, '') : m;
@@ -456,11 +462,11 @@ const chercher = (q, max = 40, persos = true) => {
   const tout = r.length; if (ui.vegan) r = r.filter(a => a.v); masques = tout - r.length;
   // D'abord les mots entiers, en tête du nom, puis l'aliment simple tel qu'on le mange
   const note = a => (a.perso ? -100 : 0) - m.filter(x => a.w.includes(x)).length / m.length * 40 - (a.w[0] === m[0] ? 40 : 0) - (a.w.slice(0, m.length).join() === m.join() ? 15 : 0)
-    - (/\bcuit/.test(a.q) ? 6 : /\b(crue?s?|frais|fraiche)\b/.test(a.q) ? (a.ray === 'Céréales' ? 4 : 7) : 0) + (/appertise|surgele|preleve|sirop|poudre|preparee?|rechauffer/.test(a.q) && !m.some(x => /surgel|sirop|poudre/.test(x)) ? 8 : 0) + a.q.length / 4;
+    - (a.cru ? peseCru() ? 36 : -10 : a.crue && peseCru() ? 0 : /\bcuit/.test(a.q) ? 6 : /\b(crue?s?|frais|fraiche)\b/.test(a.q) ? (a.ray === 'Céréales' ? 4 : 7) : 0) + (/appertise|surgele|preleve|sirop|poudre|preparee?|rechauffer/.test(a.q) && !m.some(x => /surgel|sirop|poudre/.test(x)) ? 8 : 0) + (/^(riz blanc|pates seches standard)/.test(a.q) ? -8 : 0) + a.q.length / 4;
   return r.map(a => ({ a, s: note(a) })).sort((x, y) => x.s - y.s).slice(0, max).map(x => x.a);
 };
 const recents = () => { const n = {}; for (let i = 0; i < 45; i++) lignesDe(docs['j-' + C.plus(auj(), -i)]).forEach(({ l }) => n[l.f] = (n[l.f] || 0) + 1); return Object.entries(n).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([id]) => aliment(id)).filter(a => a && !a.off); };
-const liAlim = (a, act) => `<li><button type="button" class="li" data-a="${act}:${a.id}"><span>${esc(a.n)}<small>${a.perso ? 'Mon produit' : a.ray}${a.v === 2 ? ' · recette à vérifier (vegan ?)' : a.v === 0 ? ' · origine animale' : ''}</small></span><span>${f(a.x[0], 0)} kcal</span></button></li>`;
+const liAlim = (a, act) => `<li><button type="button" class="li" data-a="${act}:${a.id}"><span>${esc(a.n)}<small>${a.perso ? 'Mon produit' : a.ray}${a.cru ? ' · vitamines après cuisson' : ''}${a.v === 2 ? ' · recette à vérifier (vegan ?)' : a.v === 0 ? ' · origine animale' : ''}</small></span><span>${f(a.x[0], 0)} kcal</span></button></li>`;
 let repasCible = null;
 const dlgAjout = k => {
   repasCible = k;
@@ -474,16 +480,18 @@ const resultats = () => {
   $('#res').innerHTML = r ? (r.length ? `<ul class="liste">${r.map(a => liAlim(a, 'choix')).join('')}</ul>` : `<p class="vide">${masques ? `Rien de vegan à ce nom, mais ${masques} résultat${masques > 1 ? 's' : ''} d'origine animale. Touche « Vegan seulement » pour les voir.` : 'Rien trouvé dans la table. Essaie un mot plus simple (« lentille », « tofu »), ou crée le produit.'}</p>`) + (NATIF && q.trim().length > 2 ? '<div id="mag" style="margin-top:14px"><button class="sec" data-a="magasin">Chercher dans les produits de magasin</button></div>' : '')
     : `${rp.length ? `<h3>Repas gardés</h3><ul class="liste">${rp.map(x => `<li><button class="li" data-a="mettre:${x.id}"><span>${esc(x.n)}<small>${x.l.length} aliments</small></span><span>Ajouter</span></button></li>`).join('')}</ul>` : ''}${(l => l.length ? `<h3 style="margin-top:14px">Habituels</h3><ul class="liste">${l.map(a => liAlim(a, 'choix')).join('')}</ul>` : '<p class="vide">Tape un nom : tofu, lentille corail, flocon d\'avoine…</p>')(recents())}`;
 };
-const dlgQte = (id, k, i) => {
+const dlgQte = (id, k, i, g) => {
   const a = aliment(id), l = i != null ? jourDoc(ui.d).m[k][i] : null, por = a ? portions(a) : [];
   if (!a) { ouvrir(`<div><h2 id="dlg-t">Aliment supprimé</h2><div class="row"><button class="dang" data-a="oter:${k}:${i}">Retirer du repas</button><button class="sec" data-a="fermer">Annuler</button></div></div>`); return; }
-  ouvrir(`<form data-f="qte:${id}:${k}:${i ?? ''}"><h2 id="dlg-t">${esc(a.n)}</h2><label>Quantité en grammes (ou ml)<input id="qte" inputmode="decimal" value="${String(l?.g ?? por[0][1]).replace('.', ',')}" required></label>
+  ouvrir(`<form data-f="qte:${id}:${k}:${i ?? ''}"><h2 id="dlg-t">${esc(a.n)}</h2><label>Quantité en grammes (ou ml)<input id="qte" inputmode="decimal" value="${String(g ?? l?.g ?? por[0][1]).replace('.', ',')}" required></label>
+  ${a.crue || a.cuit ? `<div class="chips"><button type="button" data-a="${a.crue ? 'pese:' + a.crue : 'fixe'}" aria-pressed="${!a.crue}">Pesé ${/poids sec/.test(a.n + aliment(a.crue)?.n) ? 'sec' : 'cru'}</button><button type="button" data-a="${a.cuit ? 'pese:' + a.cuit : 'fixe'}" aria-pressed="${!a.cuit}">Pesé ${[a.id, a.cuit].includes('20591') ? 'réhydraté' : 'cuit'}</button></div>` : ''}
   <div class="chips">${[...por, ['100 g', 100]].map(([n, g]) => `<button type="button" data-a="gr:${g}">${n}${n === '100 g' ? '' : ` · ${f(g, 1)} g`}</button>`).join('')}</div><div id="apercu"></div>
   <div class="row"><button class="pri">${l ? 'Enregistrer' : 'Ajouter'}</button><button type="button" class="sec" data-a="${l ? 'fermer' : 'ajout:' + k}">${l ? 'Annuler' : 'Retour'}</button>${l ? `<button type="button" class="dang" style="margin-left:auto" data-a="oter:${k}:${i}">Retirer</button>` : ''}</div></form>`);
   apercu(); $('#qte').select();
 };
 const apercu = () => {
-  const [, id] = dlg.querySelector('form').dataset.f.split(':'); apercuDe(aliment(id), num($('#qte').value) || 0);
+  const [, id] = dlg.querySelector('form').dataset.f.split(':'); const a = aliment(id), g = num($('#qte').value) || 0; apercuDe(a, g);
+  const k = a.k || aliment(a.crue)?.k; if (k && g) $('#apercu').insertAdjacentHTML('beforeend', `<p class="sm mut" style="margin-top:10px">${a.cru ? `Environ ${f(Math.round(g * k / 5) * 5, 0)} g une fois ${a.cuit === '20591' ? 'réhydraté' : 'cuit'}. Vitamines et minéraux comptés après cuisson.` : `Environ ${f(Math.round(g / k / 5) * 5, 0)} g avant cuisson.`}</p>`);
 };
 const apercuDe = (a, g) => {
   const T = C.cibles(profil());
@@ -506,7 +514,7 @@ const dlgProfil = () => {
   <label>Activité${sel('pf-act', [[1.4, 'Sédentaire, peu de sport'], [1.55, '3 à 4 séances par semaine'], [1.7, '5 à 6 séances par semaine'], [1.9, 'Travail physique et sport quotidien']], p.act || 1.55)}</label>
   <label>Objectif${sel('pf-obj', [[-15, 'Perdre du gras'], [0, 'Maintenir'], [10, 'Prendre du muscle']], p.obj ?? 0)}</label>
   <div class="champs"><label>Protéines (g par kg)<input id="pf-prot" inputmode="decimal" value="${p.prot || 1.6}"></label><label>Calories imposées<input id="pf-kcal" inputmode="numeric" placeholder="calcul auto" value="${p.kcal || ''}"></label></div>
-  <label>Céréales complètes et légumineuses (règle la cible de zinc)${sel('pf-phy', [[600, 'Peu'], [900, 'Chaque jour'], [1200, 'À presque chaque repas']], p.phy || 900)}</label>${pied()}${NATIF ? '<h3>Sauvegarde</h3><p class="sm mut">Tes données sont dans ce téléphone. Exporte-les de temps en temps, et avant de changer d\'appareil.</p><div class="row"><button type="button" class="sec" data-a="exporter">Exporter mes données</button><button type="button" class="sec" data-a="importer">Importer un fichier</button></div>' + (AUTO ? '<h3>Analyse des photos</h3><p class="sm mut">' + (NATIF.relie() ? 'Reliée à ton PC.' : 'Pas encore reliée à ton PC.') + '</p><button type="button" class="sec" data-a="relais">Relier à mon PC</button>' : '') + '<h3>Mises à jour</h3><p class="sm mut">Version ' + esc(NATIF.version()) + '. L\'appli récupère seule les modifications publiées dans ce dépôt GitHub.</p><label>Dépôt (compte/depot)<input id="maj-r" autocapitalize="off" autocomplete="off" spellcheck="false" value="' + esc(NATIF.lireDepot()) + '"></label><button type="button" class="sec" data-a="majver">Enregistrer et vérifier</button>' : ''}</form>`);
+  <label>Céréales complètes et légumineuses (règle la cible de zinc)${sel('pf-phy', [[600, 'Peu'], [900, 'Chaque jour'], [1200, 'À presque chaque repas']], p.phy || 900)}</label><label>Pâtes, riz, lentilles… : je les pèse${sel('pf-cru', [[1, 'Crus (secs)'], [0, 'Cuits']], peseCru() ? 1 : 0)}</label>${pied()}${NATIF ? '<h3>Sauvegarde</h3><p class="sm mut">Tes données sont dans ce téléphone. Exporte-les de temps en temps, et avant de changer d\'appareil.</p><div class="row"><button type="button" class="sec" data-a="exporter">Exporter mes données</button><button type="button" class="sec" data-a="importer">Importer un fichier</button></div>' + (AUTO ? '<h3>Analyse des photos</h3><p class="sm mut">' + (NATIF.relie() ? 'Reliée à ton PC.' : 'Pas encore reliée à ton PC.') + '</p><button type="button" class="sec" data-a="relais">Relier à mon PC</button>' : '') + '<h3>Mises à jour</h3><p class="sm mut">Version ' + esc(NATIF.version()) + '. L\'appli récupère seule les modifications publiées dans ce dépôt GitHub.</p><label>Dépôt (compte/depot)<input id="maj-r" autocapitalize="off" autocomplete="off" spellcheck="false" value="' + esc(NATIF.lireDepot()) + '"></label><button type="button" class="sec" data-a="majver">Enregistrer et vérifier</button>' : ''}</form>`);
 };
 
 /* ---------- Séances ---------- */
@@ -811,6 +819,8 @@ const A = {
   tab: t => { sauver(true); ui.tab = t; rendre(); }, sous: k => { sauver(true); brouillon = null; ui[ui.tab === 'nutrition' ? 'n' : 's'] = k; rendre(); scrollTo(0, 0); },
   profil: dlgProfil, fermer, date: n => { ui.d = +n ? C.plus(ui.d, +n) : auj(); rendre(); }, per: p => { ui.per = +p; rendre(); }, filtre: k => { ui.filtre = k; rendre(); },
   idee: (id, g) => dlgIdee(id, +g), ajout: dlgAjout, choix: id => dlgQte(id, repasCible), ligne: (k, i) => dlgQte(jourDoc(ui.d).m[k][i].f, k, +i), gr: g => { $('#qte').value = g.replace('.', ','); apercu(); },
+  // Même repas, autre façon de peser : les grammes tapés restent
+  fixe: () => { }, pese: id => { const [, de, k, i] = dlg.querySelector('form').dataset.f.split(':'), g = num($('#qte').value); dlgQte(id, k, i === '' ? undefined : i, i === '' && g === portions(aliment(de))[0][1] ? undefined : g ?? undefined); },
   oter: (k, i) => { majJour(m => m[k].splice(+i, 1)); fermer(); },
   copie: k => { majJour(m => m[k] = clone(jourDoc(C.plus(ui.d, -1)).m[k])); rendre(); },
   modele: k => ouvrir(`<form data-f="modele:${k}"><h2 id="dlg-t">Garder ce repas</h2><label>Nom du repas<input id="mo-n" required placeholder="Ex. : porridge du matin"></label>${pied()}</form>`),
@@ -885,7 +895,7 @@ const F = {
   qte: (id, k, i) => { const g = num($('#qte').value); if (!(g > 0)) return toast('Indique une quantité.'); const l = { f: id, g, n: aliment(id).n }; if (!majJour(m => { m[k] ||= []; i === '' ? m[k].push(l) : m[k][i] = l; })) return; if (i === '') { toast('Ajouté'); dlgAjout(k); } else fermer(); },
   idee: id => { const g = num($('#qte').value), k = $('#id-r').value; if (!(g > 0)) return toast('Indique une quantité.'); ui.d = auj(); if (!majJour(m => { (m[k] ||= []).push({ f: id, g, n: aliment(id).n }); })) return; fermer(); toast('Ajouté à « ' + REPAS.find(r => r[0] === k)[1] + ' » aujourd\'hui'); },
   modele: k => { const n = $('#mo-n').value.trim(); if (!n) return; const id = 'r-' + uid(); put(id, { k: 'r', id, n, l: clone(jourDoc(ui.d).m[k]) }); fermer(); toast('Repas gardé'); },
-  profil: () => { const p = { ...clone(profil()), k: 'profil' }; for (const c of ['age', 'taille', 'poids', 'main', 'act', 'obj', 'prot', 'kcal', 'phy']) { const v = num($('#pf-' + c).value); if (v != null) p[c] = v; else delete p[c]; } p.sexe = $('#pf-sexe').value; if (put('profil', p)) fermer(); },
+  profil: () => { const p = { ...clone(profil()), k: 'profil' }; for (const c of ['age', 'taille', 'poids', 'main', 'act', 'obj', 'prot', 'kcal', 'phy']) { const v = num($('#pf-' + c).value); if (v != null) p[c] = v; else delete p[c]; } p.sexe = $('#pf-sexe').value; if ($('#pf-cru').value === '0') p.cru = false; else delete p.cru; if (put('profil', p)) fermer(); },
   supp: id => {
     const v = {}; $$('.su').forEach(l => { const k = $('select', l).value, q = num($('input', l).value); if (k && q > 0) v[k] = q; }); const sem = num($('#su-s').value);
     if (!Object.keys(v).length) return toast('Indique au moins un nutriment et sa quantité.'); if (!(sem > 0)) return toast('Indique le nombre de prises par semaine.');

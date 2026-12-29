@@ -41,6 +41,29 @@
     };
   };
 
+  // ---- Féculents et légumineuses pesés crus, mangés cuits ----
+  // [cru, cuit] dans la table. Sans cuit : pertes moyennes des autres. Sans cru : aliment déduit du cuit.
+  const CRUS = [['9100', '9104'], ['9101', '9105'], ['9102', '9103'], ['9108', '9111'], ['9109', '9110'], ['9119', '9125'], ['9121'], ['9321', '9322'], ['9340', '9341'], ['9610', '9611'], ['9614', '9615'], ['9681', '9683'], ['9690', '9691'], ['9810', '9811'], ['9870', '9871'], ['9874', '9824'], ['9900', '9901'], ['9902', '9903'], ['9080', '9081'],
+    ['20501', '20502'], ['20504', '20505'], ['20515', '20506'], ['20516', '20507'], ['20525', '20503'], ['20530', '20531'], ['20539', '20540'], ['20585', '20587'], ['20586', '20588'], ['20535', '20589'], ['us-173734', 'us-173735'], ['9001'], ['9003'], ['9060'], ['9320'], ['9345'], ['9380'], ['20518'], ['20534'], ['20901'],
+    [null, '9124'], [null, '9875'], [null, '9876'], [null, '20293'], [null, '20591']];
+  const seche = x => ['prot', 'gluc', 'lip', 'fibres'].reduce((a, k) => a + Math.max(0, x[IX[k]] || 0), 0);
+  const MICRO = NUT.filter(n => (n.f === 'v' || n.f === 'o') && n.k !== 'na').map(n => n.i);
+  // aliments : Map id -> {id, n, x}. Rend [{id, de (cuit), k (g cuits pour 1 g cru), n, x}] : énergie et protéines du produit sec, vitamines et minéraux de ce qui reste après cuisson.
+  const pesesCrus = aliments => {
+    const arr = v => v == null ? null : +v.toPrecision(3), ok = CRUS.map(([a, b]) => [aliments.get(a), aliments.get(b)]).filter(([a, b]) => a || b), garde = {};
+    for (const i of MICRO) { const l = ok.flatMap(([a, b]) => a?.x[i] > 0 && b?.x[i] > 0 ? [b.x[i] * seche(a.x) / seche(b.x) / a.x[i]] : []).sort((p, q) => p - q); garde[i] = l.length ? Math.min(1, l[l.length >> 1]) : 1; }
+    return ok.map(([a, b]) => {
+      const k = b ? (a ? seche(a.x) : 87) / seche(b.x) : null; // un produit sec contient environ 87 % de matière sèche
+      const x = NUT.map((n, i) => {
+        const c = a ? a.x[i] : null, q = b?.x[i] == null ? null : b.x[i] * k; if (!MICRO.includes(i)) return c ?? arr(q);
+        if (q == null) return c > 0 ? arr(c * garde[i]) : c;
+        return arr(c && n.k !== 'ca' ? Math.sign(q) * Math.min(Math.abs(q), Math.abs(c)) : q); // la cuisson n'ajoute rien, sauf le calcium de l'eau
+      });
+      const nom = (a || b).n.replace(/,? (bouillie?s?\/)?cuite?s?( à l'eau)?(, non salée?s?)?$/, '').replace(/, (précuite, sèche|précuit, entier, cru|crue?s?|sèches?|sec|réhydratée|graine crue)$/, '').replace(/, nature$/, '');
+      return { id: a ? a.id : 'cru-' + b.id, de: b?.id || null, k, n: nom + (b?.id === '20591' ? ' (poids sec)' : ' (poids cru)'), x };
+    });
+  };
+
   // lignes : [{x: valeurs/100 g, g: grammes}]. lo = certain, hi = si les "< seuil" valaient le seuil, miss = part des calories sans donnée.
   const somme = lignes => {
     const lo = NUT.map(() => 0), hi = NUT.map(() => 0), mk = NUT.map(() => 0);
@@ -290,5 +313,5 @@ Clés de "v" : ${CPL.map(k => `${k} (${NUT[IX[k]].n})`).join(', ')}.`;
     X('crunch', 'Crunch poulie', 'Abdos'), X('releve', 'Relevé de jambes', 'Abdos', '', 'pc'), X('gainage', 'Gainage', 'Abdos', '', 's')
   ];
 
-  root.Calc = { NUT, IX, SUIVI, kcalCible, cibles, somme, bilan, etat, apportSupp, b12Equiv, iso, jour, plus, lundi, charge, rm, faites, histo, verdict, seuil, palier, conseil, suivant, enchaine, demandePlat, lirePlat, demandeEtiq, lireEtiq, demandeCompl, lireCompl, volume, MUSCLES, EXOS };
+  root.Calc = { NUT, IX, SUIVI, kcalCible, cibles, somme, pesesCrus, bilan, etat, apportSupp, b12Equiv, iso, jour, plus, lundi, charge, rm, faites, histo, verdict, seuil, palier, conseil, suivant, enchaine, demandePlat, lirePlat, demandeEtiq, lireEtiq, demandeCompl, lireCompl, volume, MUSCLES, EXOS };
 })(typeof module === 'undefined' ? window : module.exports);
