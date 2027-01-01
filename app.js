@@ -349,7 +349,7 @@ const vProduits = () => {
   return `${vAttentes()}<section class="bloc"><div class="row sp"><h1>Mes produits</h1><span class="row">${NATIF ? '<button class="sec" data-a="scan">Scanner</button>' : ''}<button class="pri" data-a="produit:">Nouveau produit</button></span></div>
   <p style="margin:12px 0 18px;max-width:65ch">Pour un produit de marque (Intermarché ou autre), ${AUTO ? 'photographie l\'étiquette : la fiche se remplit toute seule. Un aliment proche' : 'recopie l\'étiquette et choisis un aliment proche : il'} complète les vitamines et minéraux que l'emballage n'indique pas.</p>
   ${l.length ? `<ul class="liste">${l.map(p => `<li><button class="li" data-a="produit:${p.id}"><span>${esc(p.n)}<small>${p.base ? 'Micronutriments estimés d\'après : ' + esc(aliment(p.base)?.n) : 'Étiquette seule'}</small></span><span>${f(p.x[0], 0)} kcal</span></button></li>`).join('')}</ul>` : '<p class="mut">Aucun produit pour l\'instant.</p>'}
-  <h2 style="margin:32px 0 8px">Plats en photo</h2>${(h => h.length ? `<p class="sm mut" style="margin-bottom:6px">Touche un plat pour le remettre dans un repas d'aujourd'hui.</p><ul class="liste">${h.map(p => `<li class="repr"><button class="li" data-a="reprplat:${p.id}"><span>${esc(p.n)}<small>${infoPlat(p)}</small></span><span>${kcalPlat(p)}</span></button><button class="dang" data-a="cacheplat:${p.id}">Retirer</button></li>`).join('')}</ul>` : '<p class="mut">Les plats que tu prends en photo se gardent ici, pour les remettre un autre jour.</p>')(platsPhoto())}
+  <h2 style="margin:32px 0 8px">Plats estimés par Claude</h2>${(h => h.length ? `<p class="sm mut" style="margin-bottom:6px">Touche un plat pour le remettre dans un repas d'aujourd'hui.</p><ul class="liste">${h.map(p => `<li class="repr"><button class="li" data-a="reprplat:${p.id}"><span>${esc(p.n)}<small>${infoPlat(p)}</small></span><span>${kcalPlat(p)}</span></button><button class="dang" data-a="cacheplat:${p.id}">Retirer</button></li>`).join('')}</ul>` : '<p class="mut">Les plats que tu prends en photo ou que tu décris se gardent ici, pour les remettre un autre jour.</p>')(platsPhoto())}
   <h2 style="margin:32px 0 8px">Repas gardés</h2>${r.length ? `<ul class="liste">${r.map(x => `<li class="row sp"><span>${esc(x.n)} <span class="mut sm">${x.l.length} aliments</span></span><button class="dang" data-a="supprrepas:${x.id}">Supprimer</button></li>`).join('')}</ul>` : '<p class="mut">Dans le journal, « Garder ce repas » permet de le réutiliser en un geste.</p>'}</section>`;
 };
 const ETIQ = [['kcal', 1], ['lip', 1], ['ags'], ['gluc', 1], ['sucres'], ['fibres'], ['prot', 1], ['sel']], PLUSN = ['ca', 'fe', 'b12', 'd', 'i', 'zn', 'b2', 'ala', 'c', 'mg', 'b9', 'b6', 'b1', 'b3', 'e', 'a', 'se', 'k'];
@@ -483,18 +483,35 @@ const garderImage = (src, w, h) => {
   image = c.toDataURL('image/jpeg', .85); finScan();
   $('#ph-i').src = image; $('#ph-i').hidden = false; $('#ph-v').hidden = $('#ph-p').hidden = true; $('#ph-r').hidden = false; $('#ph-e').textContent = '';
 };
+// Plat décrit avec des mots, sans photo : même chemin qu'une photo (type 'txt')
+const dlgTexte = () => {
+  if (!NATIF.relie()) { dlgRelais(); suite = dlgTexte; return; }
+  etq = image = envoi = null;
+  ouvrir(`<form data-f="texte"><h2 id="dlg-t">Décrire un plat</h2><p class="sm mut">Écris ou dicte ce que tu as mangé. Plus tu donnes de quantités, plus c'est juste.</p>
+  <label>Ce que tu as mangé<textarea id="ph-t" rows="4" maxlength="1000" placeholder="Ex. : un grand bol de chili aux haricots rouges, 80 g de riz, un demi-avocat et une pomme"></textarea></label>
+  <label>Poids total en grammes (si tu le connais)<input id="ph-g" inputmode="decimal" autocomplete="off"></label>
+  <p id="ph-a" class="sm" role="status"></p><button class="pri" id="ph-ok">Estimer</button><button type="button" class="sec" id="ph-x" data-a="fermer">Annuler</button></form>`);
+  $('#ph-t').focus();
+};
+const envoyerTexte = () => {
+  const t = $('#ph-t').value.trim(); if (t.length < 3) return toast('Écris d\'abord ce que tu as mangé.');
+  const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = c.height = 200; x.fillStyle = '#fff'; x.fillRect(0, 0, 200, 200);
+  const id = uid(), nom = t.length > 60 ? t.slice(0, 59).trim() + '…' : t;
+  if (!NATIF.envoyer(JSON.stringify({ id, d: ui.d, nom, type: 'txt', r: repasCible || 'dj', texte: C.demandeTexte(t, num($('#ph-g').value), ui.vegan, peseCru()), image: c.toDataURL('image/jpeg').split(',')[1] }))) return toast('Trop de demandes en attente. Supprimes-en une dans le journal.');
+  envoi = id; $('#ph-ok').hidden = true; $('#ph-x').textContent = 'Continuer sans attendre'; $('#ph-a').textContent = 'Envoi en cours…';
+};
 const dlgRelais = () => {
   const r = NATIF.relie(); suite = null;
-  ouvrir(`<form data-f="relais"><h2 id="dlg-t">Relier l'appli à ton PC</h2><p>${r ? 'Ce téléphone est relié à ton PC.' : 'Tes photos sont lues par Claude sur ton PC, avec ton compte Claude. Le PC doit être allumé ; sinon la photo attend.'}</p>
+  ouvrir(`<form data-f="relais"><h2 id="dlg-t">Relier l'appli à ton PC</h2><p>${r ? 'Ce téléphone est relié à ton PC.' : 'Tes photos et tes textes sont lus par Claude sur ton PC, avec ton compte Claude. Le PC doit être allumé ; sinon ils attendent.'}</p>
   <label>Code affiché sur le PC<input id="re-c" required maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH-JKLM-NPQR"></label>
   <p id="re-e" class="sm" role="status"></p><button class="pri" id="re-ok">Relier</button>
   <div class="row"><button type="button" class="sec" data-a="fermer">Fermer</button>${r ? '<button type="button" class="dang" style="margin-left:auto" data-a="delier">Ne plus relier</button>' : ''}</div></form>`);
 };
-const ERR = { claude: 'Claude Code est introuvable sur ton PC.', connexion: 'Claude Code n\'est plus connecté à ton compte sur le PC. Reconnecte-le, puis réessaie.', compte: 'Claude Code utilise un compte payant à l\'usage sur le PC. Je n\'ai rien envoyé.', limite: 'Tu as atteint la limite de ton compte Claude. Réessaie plus tard.', echec: 'Claude n\'a pas pu analyser cette photo.', lecture: 'La réponse de Claude est inutilisable. Réessaie, ou précise ce que c\'est.', etiquette: 'Je n\'ai pas pu lire le tableau. Refais la photo de plus près, bien droite et sans reflet.', vide: 'Ce complément ne contient rien que l\'appli suit (vitamines, minéraux, oméga-3, protéines).' };
+const ERR = { claude: 'Claude Code est introuvable sur ton PC.', connexion: 'Claude Code n\'est plus connecté à ton compte sur le PC. Reconnecte-le, puis réessaie.', compte: 'Claude Code utilise un compte payant à l\'usage sur le PC. Je n\'ai rien envoyé.', limite: 'Tu as atteint la limite de ton compte Claude. Réessaie plus tard.', echec: 'Claude n\'a pas pu faire l\'estimation.', lecture: 'La réponse de Claude est inutilisable. Réessaie, ou précise ce que c\'est.', etiquette: 'Je n\'ai pas pu lire le tableau. Refais la photo de plus près, bien droite et sans reflet.', vide: 'Ce complément ne contient rien que l\'appli suit (vitamines, minéraux, oméga-3, protéines).' };
 const LIRE = { etq: ['fiche', C.lireEtiq], cpl: ['compl', C.lireCompl] }, SANSREESSAI = ['lecture', 'etiquette', 'vide'];
 const attentes = () => { if (!AUTO) return []; try { return JSON.parse(NATIF.attentes()).map(p => { if (p.txt == null) return p; const e = LIRE[p.type], l = (e ? e[1] : C.lirePlat)(p.txt); return l.err ? { ...p, err: l.err === 'vide' ? 'vide' : e ? 'etiquette' : 'lecture' } : { ...p, [e ? e[0] : 'plat']: l }; }); } catch { return []; } };
-const ouEn = p => p.err ? ERR[p.err] || ERR.echec : p.plat ? 'Estimation prête' : p.fiche || p.compl ? 'Fiche prête à vérifier' : p.vu ? 'Claude regarde ta photo…' : p.envoye ? 'Envoyée. En attente de ton PC.' : 'Envoi en cours…';
-const vAttentes = () => { const l = attentes(); return l.length ? `<section class="bloc" style="padding-bottom:16px"><div class="carte"><h2>Photos envoyées</h2><ul>${l.map(p => `<li class="attente"><div><b>${esc(p.plat?.n || p.nom || p.fiche?.n || p.compl?.n || (p.type === 'cpl' ? 'Complément en photo' : p.type === 'etq' ? 'Étiquette en photo' : 'Plat en photo'))}</b><p class="sm mut">${p.type === 'cpl' ? 'Complément' : p.type === 'etq' ? 'Étiquette de produit' : `${dateFr(p.d, { weekday: 'short', day: 'numeric', month: 'short' })}, ${esc((REPAS.find(r => r[0] === p.r) || REPAS[1])[1].toLowerCase())}`}. ${esc(ouEn(p))}</p></div><div class="row">${p.plat || p.fiche || p.compl ? `<button class="pri" data-a="voir:${esc(p.id)}">Voir</button>` : p.err && !SANSREESSAI.includes(p.err) ? `<button class="sec" data-a="relancer:${esc(p.id)}">Réessayer</button>` : ''}<button class="sec" data-a="oublier:${esc(p.id)}">Supprimer</button></div></li>`).join('')}</ul></div></section>` : ''; };
+const ouEn = p => p.err ? ERR[p.err] || ERR.echec : p.plat ? 'Estimation prête' : p.fiche || p.compl ? 'Fiche prête à vérifier' : p.vu ? p.type === 'txt' ? 'Claude lit ton texte…' : 'Claude regarde ta photo…' : p.envoye ? 'Envoi réussi. En attente de ton PC.' : 'Envoi en cours…';
+const vAttentes = () => { const l = attentes(); return l.length ? `<section class="bloc" style="padding-bottom:16px"><div class="carte"><h2>Envoyé à Claude</h2><ul>${l.map(p => `<li class="attente"><div><b>${esc(p.plat?.n || p.nom || p.fiche?.n || p.compl?.n || (p.type === 'cpl' ? 'Complément en photo' : p.type === 'etq' ? 'Étiquette en photo' : p.type === 'txt' ? 'Plat décrit' : 'Plat en photo'))}</b><p class="sm mut">${p.type === 'cpl' ? 'Complément' : p.type === 'etq' ? 'Étiquette de produit' : `${dateFr(p.d, { weekday: 'short', day: 'numeric', month: 'short' })}, ${esc((REPAS.find(r => r[0] === p.r) || REPAS[1])[1].toLowerCase())}`}. ${esc(ouEn(p))}</p></div><div class="row">${p.plat || p.fiche || p.compl ? `<button class="pri" data-a="voir:${esc(p.id)}">Voir</button>` : p.err && !SANSREESSAI.includes(p.err) ? `<button class="sec" data-a="relancer:${esc(p.id)}">Réessayer</button>` : ''}<button class="sec" data-a="oublier:${esc(p.id)}">Supprimer</button></div></li>`).join('')}</ul></div></section>` : ''; };
 const analyser = () => {
   const id = uid(), nom = $('#ph-t').value.trim();
   if (!NATIF.envoyer(JSON.stringify({ id, d: ui.d, nom, ...(etq?.c ? { type: 'cpl', pid: etq.pid, texte: C.demandeCompl(nom) } : etq ? { type: 'etq', r: ui.n === 'journal' && repasCible || '', ean: etq.ean, pid: etq.pid, texte: C.demandeEtiq(nom) } : { r: repasCible || 'dj', texte: C.demandePlat(nom, num($('#ph-g').value), ui.vegan, profil().main) }), image: image.split(',')[1] }))) return toast('Trop de photos en attente. Supprimes-en une dans le journal.');
@@ -508,7 +525,7 @@ const dlgFiche = p => {
 };
 const dlgPlat = p => {
   envoi = null; plat = p; const c = repasCible || 'dj';
-  ouvrir(`<form data-f="plat"><h2 id="dlg-t">${esc(p.n)}</h2><p class="sm mut">Estimation de Claude d'après ta photo : un ordre de grandeur, pas une mesure.${p.note ? ' ' + esc(p.note) : ''}</p>
+  ouvrir(`<form data-f="plat"><h2 id="dlg-t">${esc(p.n)}</h2><p class="sm mut">Estimation de Claude d'après ${p.txt ? 'ton texte' : 'ta photo'} : un ordre de grandeur, pas une mesure.${p.note ? ' ' + esc(p.note) : ''}</p>
   <div class="g2"><label>Repas<select id="pl-r">${REPAS.map(([k, n]) => `<option value="${k}" ${k === c ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label>Quantité mangée (g)<input id="pl-g" inputmode="decimal" value="${String(+p.g.toFixed(1)).replace('.', ',')}" required></label></div>
   <div id="apercu"></div>${pied(null, 'Ajouter')}</form>`);
   apercuDe(p, p.g);
@@ -541,12 +558,12 @@ const chercher = (q, max = 40, persos = true) => {
     - (a.cru ? peseCru() ? 36 : -10 : a.crue && peseCru() ? 0 : /\bcuit/.test(a.q) ? 6 : /\b(crue?s?|frais|fraiche)\b/.test(a.q) ? (a.ray === 'Céréales' ? 4 : 7) : 0) + (/appertise|surgele|preleve|sirop|poudre|preparee?|rechauffer/.test(a.q) && !m.some(x => /surgel|sirop|poudre/.test(x)) ? 8 : 0) + (/^(riz blanc|pates seches standard)/.test(a.q) ? -8 : 0) + a.q.length / 4;
   return r.map(a => ({ a, s: note(a) })).sort((x, y) => x.s - y.s).slice(0, max).map(x => x.a);
 };
-// Plats lus en photo (ia) : gardés pour toujours, date = jour où le plat a été noté la première fois ; cache = retiré de l'historique
+// Plats estimés par Claude (ia ; txt si décrit sans photo) : gardés pour toujours, date = jour où le plat a été noté la première fois ; cache = retiré de l'historique
 const platsPhoto = () => {
   const vus = {}; for (const j of tous('j')) for (const l of Object.values(j.m).flat()) if (docs[l.f]?.ia && !(vus[l.f] <= j.d)) vus[l.f] = j.d;
   return tous('p').filter(p => p.ia && !p.cache).map(p => ({ ...p, perso: true, v: 1, vu: p.vu || vus[p.id] || '' })).sort((a, b) => a.vu < b.vu ? 1 : a.vu > b.vu ? -1 : 0);
 };
-const infoPlat = p => `Plat en photo${p.vu ? ', ' + court(p.vu) : ''} · ${f(p.por, 0)} g`, kcalPlat = p => f(Math.max(0, p.x[0]) * p.por / 100, 0) + ' kcal';
+const infoPlat = p => `${p.txt ? 'Plat décrit' : 'Plat en photo'}${p.vu ? ', ' + court(p.vu) : ''} · ${f(p.por, 0)} g`, kcalPlat = p => f(Math.max(0, p.x[0]) * p.por / 100, 0) + ' kcal';
 const recents = () => { const n = {}; for (let i = 0; i < 45; i++) lignesDe(docs['j-' + C.plus(auj(), -i)]).forEach(({ l }) => n[l.f] = (n[l.f] || 0) + 1); return Object.entries(n).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([id]) => aliment(id)).filter(a => a && !a.off); };
 const liAlim = (a, act) => `<li><button type="button" class="li" data-a="${act}:${a.id}"><span>${esc(a.n)}<small>${a.ia ? infoPlat(a) : a.perso ? 'Mon produit' : a.ray}${a.cru ? ' · vitamines après cuisson' : ''}${a.v === 2 ? ' · recette à vérifier (vegan ?)' : a.v === 0 ? ' · origine animale' : ''}</small></span><span>${a.ia ? kcalPlat(a) : f(a.x[0], 0) + ' kcal'}</span></button></li>`;
 let repasCible = null;
@@ -554,13 +571,13 @@ const dlgAjout = k => {
   repasCible = k; ui.plats = false;
   ouvrir(`<div><div class="row sp"><h2 id="dlg-t">${REPAS.find(r => r[0] === k)[1]}</h2><button class="sec" data-a="fermer">Terminé</button></div>
   <input id="rech" type="search" placeholder="Chercher un aliment" aria-label="Chercher un aliment" autocomplete="off">
-  <div class="chips"><button data-a="vegan" aria-pressed="${ui.vegan}">Vegan seulement</button>${NATIF ? '<button data-a="scan">Scanner un code-barres</button>' : ''}${PHOTO ? '<button data-a="photo">Photo du plat</button>' : ''}${AUTO ? '<button data-a="etiq::">Photo d\'une étiquette</button>' : ''}<button data-a="produit:">Créer un produit</button></div><div id="res"></div></div>`);
+  <div class="chips"><button data-a="vegan" aria-pressed="${ui.vegan}">Vegan seulement</button>${NATIF ? '<button data-a="scan">Scanner un code-barres</button>' : ''}${PHOTO ? '<button data-a="photo">Photo du plat</button>' : ''}${AUTO ? '<button data-a="texte">Décrire un plat</button>' : ''}${AUTO ? '<button data-a="etiq::">Photo d\'une étiquette</button>' : ''}<button data-a="produit:">Créer un produit</button></div><div id="res"></div></div>`);
   resultats(); $('#rech').focus();
 };
 const resultats = () => {
   const q = $('#rech').value, r = q.trim() ? chercher(q) : null, rp = tous('r');
   $('#res').innerHTML = r ? (r.length ? `<ul class="liste">${r.map(a => liAlim(a, 'choix')).join('')}</ul>` : `<p class="vide">${masques ? `Rien de vegan à ce nom, mais ${masques} résultat${masques > 1 ? 's' : ''} d'origine animale. Touche « Vegan seulement » pour les voir.` : 'Rien trouvé dans la table. Essaie un mot plus simple (« lentille », « tofu »), ou crée le produit.'}</p>`) + (NATIF && q.trim().length > 2 ? '<div id="mag" style="margin-top:14px"><button class="sec" data-a="magasin">Chercher dans les produits de magasin</button></div>' : '')
-    : `${rp.length ? `<h3>Repas gardés</h3><ul class="liste">${rp.map(x => `<li><button class="li" data-a="mettre:${x.id}"><span>${esc(x.n)}<small>${x.l.length} aliments</small></span><span>Ajouter</span></button></li>`).join('')}</ul>` : ''}${(l => l.length ? `<h3 style="margin-top:14px">Plats en photo</h3><ul class="liste">${(ui.plats ? l : l.slice(0, 3)).map(a => liAlim(a, 'choix')).join('')}</ul>${l.length > 3 && !ui.plats ? `<button type="button" class="sec" data-a="plusplats">Voir les ${l.length} plats</button>` : ''}` : '')(platsPhoto())}${(l => l.length ? `<h3 style="margin-top:14px">Habituels</h3><ul class="liste">${l.map(a => liAlim(a, 'choix')).join('')}</ul>` : '<p class="vide">Tape un nom : tofu, lentille corail, flocon d\'avoine…</p>')(recents())}`;
+    : `${rp.length ? `<h3>Repas gardés</h3><ul class="liste">${rp.map(x => `<li><button class="li" data-a="mettre:${x.id}"><span>${esc(x.n)}<small>${x.l.length} aliments</small></span><span>Ajouter</span></button></li>`).join('')}</ul>` : ''}${(l => l.length ? `<h3 style="margin-top:14px">Plats estimés par Claude</h3><ul class="liste">${(ui.plats ? l : l.slice(0, 3)).map(a => liAlim(a, 'choix')).join('')}</ul>${l.length > 3 && !ui.plats ? `<button type="button" class="sec" data-a="plusplats">Voir les ${l.length} plats</button>` : ''}` : '')(platsPhoto())}${(l => l.length ? `<h3 style="margin-top:14px">Habituels</h3><ul class="liste">${l.map(a => liAlim(a, 'choix')).join('')}</ul>` : '<p class="vide">Tape un nom : tofu, lentille corail, flocon d\'avoine…</p>')(recents())}`;
 };
 const dlgQte = (id, k, i, g) => {
   const a = aliment(id), l = i != null ? jourDoc(ui.d).m[k][i] : null, por = a ? portions(a) : [];
@@ -940,9 +957,9 @@ window.appli = {
     if (!p) { if (!dlg.open && ui.tab === 'nutrition' && ['journal', 'produits', 'supp'].includes(ui.n)) rafraichir(); return; }
     if (p.fiche) return dlgFiche(p);
     if (p.compl) return dlgCompl(p);
-    if (p.plat) return dlgPlat({ ...p.plat, id: p.id });
-    $('#ph-a').textContent = ouEn(p) + (p.err || p.vu ? '' : ' S\'il est éteint, tu peux fermer : la photo attendra.');
-    if (p.err) { NATIF.oublier(p.id); envoi = null; $('#ph-ok').hidden = $('#ph-r').hidden = false; $('#ph-ok').textContent = 'Réessayer'; $('#ph-x').textContent = 'Annuler'; }
+    if (p.plat) return dlgPlat({ ...p.plat, id: p.id, txt: p.type === 'txt' });
+    $('#ph-a').textContent = ouEn(p) + (p.err || p.vu ? '' : ` S'il est éteint, tu peux fermer : ${p.type === 'txt' ? 'ton texte' : 'la photo'} attendra.`);
+    if (p.err) { NATIF.oublier(p.id); envoi = null; $('#ph-ok').hidden = false; if ($('#ph-r')) $('#ph-r').hidden = false; $('#ph-ok').textContent = 'Réessayer'; $('#ph-x').textContent = 'Annuler'; }
   },
   relie: r => { if (!$('#re-ok')) return; if (r === 1) { toast('Téléphone relié à ton PC'); return suite ? suite() : fermer(); } $('#re-ok').disabled = false; $('#re-e').textContent = r === -1 ? 'Ce code n\'est pas complet : 16 lettres et chiffres.' : r === 0 ? 'Ton PC ne répond pas. Vérifie le code, et que le PC est allumé.' : 'Pas de connexion à Internet.'; },
   colle: t => { if (!$('#ph-t')) return; const p = C.lirePlat(t); p.err ? toast(p.err) : dlgPlat(p); },
@@ -976,9 +993,9 @@ const A = {
   suppr: id => { put(id, { ...docs[id], fin: auj() }); fermer(); },
   produit: id => dlgProduit(id ? docs[id] : null), base: id => { baseProd = id || null; $('#pr-br').innerHTML = ''; $('#pr-b').value = ''; montrerBase(); }, supprprod: id => { put(id, { ...docs[id], off: true }); fermer(); },
   compl: pid => dlgPhoto({ c: true, ean: '', pid, n: ($('#su-n') || $('#ph-t'))?.value.trim() || '' }),
-  photo: () => dlgPhoto(), etiq: (ean, pid) => dlgPhoto({ ean, pid, n: ($('#pr-n') || $('#ph-t'))?.value.trim() || '' }), prise: () => { const v = $('#ph-v'); v.videoWidth ? garderImage(v, v.videoWidth, v.videoHeight) : toast('L\'image arrive, réessaie dans un instant.'); }, galerie: () => $('#ph-f').click(), coller: () => NATIF.coller(),
+  photo: () => dlgPhoto(), texte: dlgTexte, etiq: (ean, pid) => dlgPhoto({ ean, pid, n: ($('#pr-n') || $('#ph-t'))?.value.trim() || '' }), prise: () => { const v = $('#ph-v'); v.videoWidth ? garderImage(v, v.videoWidth, v.videoHeight) : toast('L\'image arrive, réessaie dans un instant.'); }, galerie: () => $('#ph-f').click(), coller: () => NATIF.coller(),
   relais: () => { repasCible = null; dlgRelais(); }, delier: () => { NATIF.delier(); toast('Téléphone détaché du PC'); fermer(); },
-  voir: id => { const p = attentes().find(x => x.id === id); if (p?.fiche) return dlgFiche(p); if (p?.compl) return dlgCompl(p); if (!p?.plat) return; ui.d = p.d; repasCible = p.r; dlgPlat({ ...p.plat, id }); }, relancer: id => { NATIF.relancer(id); rendre(); }, oublier: id => { NATIF.oublier(id); rendre(); },
+  voir: id => { const p = attentes().find(x => x.id === id); if (p?.fiche) return dlgFiche(p); if (p?.compl) return dlgCompl(p); if (!p?.plat) return; ui.d = p.d; repasCible = p.r; dlgPlat({ ...p.plat, id, txt: p.type === 'txt' }); }, relancer: id => { NATIF.relancer(id); rendre(); }, oublier: id => { NATIF.oublier(id); rendre(); },
   scan: scanner, lampe: async () => { const b = $('#sc-l'), on = b.getAttribute('aria-pressed') !== 'true'; try { await flux.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }); b.setAttribute('aria-pressed', on); b.textContent = on ? 'Éteindre' : 'Lampe'; } catch { toast('La lampe ne répond pas.'); } }, magasin, ean: parEan, neufean: e => dlgProduit({ n: '', o: {}, ean: e }), majok: () => { sauver(true); NATIF.appliquer(); }, majver: () => { const r = $('#maj-r').value.trim(); if (!NATIF.depot(r)) return toast('Écris-le sous la forme compte/depot.'); toast(r ? 'Recherche de mise à jour…' : 'Mises à jour coupées'); },
   libre: () => nouvelle('Séance du ' + dateFr(auj(), { weekday: 'long' }), []), lancer: id => { const t = docs[id]; if (dlg.open) fermer(); nouvelle(t.n, t.x.map(x => ({ e: x.e, r: x.r, sets: Array.from({ length: Math.max(1, +x.s || 1) }, () => ({})) })), id); },
   reprendre: id => { if (dlg.open) fermer(); brouillon = clone(docs[id]); rendre(); scrollTo(0, 0); }, quitter: () => { sauver(true); brouillon = null; rendre(); },
@@ -1031,10 +1048,11 @@ const F = {
   repos: () => { const s = Math.round((num($('#rp-m').value) || 0) * 60 + (num($('#rp-s').value) || 0)); if (!(s >= 5 && s <= 3600)) return toast('Choisis un repos entre 5 secondes et 1 heure.'); if (reglage({ repos: s, rm: $('#rp-q').value })) fermer(); },
   relais: () => { $('#re-ok').disabled = true; $('#re-e').textContent = 'Je cherche ton PC…'; NATIF.relier($('#re-c').value); },
   photo: () => { if (!AUTO) return versClaude(); if (!image) return toast('Prends d\'abord une photo.'); if (!envoi) analyser(); },
+  texte: () => { if (!envoi) envoyerTexte(); },
   plat: () => {
     const g = num($('#pl-g').value), k = $('#pl-r').value, id = 'p-' + uid(); if (!(g > 0)) return toast('Indique une quantité.');
     // Hors de « Mes produits » (off), mais gardé dans l'historique des plats en photo (platsPhoto)
-    if (!put(id, { k: 'p', id, n: plat.n, o: {}, x: plat.x, base: null, por: plat.g, off: true, ia: true, vu: ui.d })) return;
+    if (!put(id, { k: 'p', id, n: plat.n, o: {}, x: plat.x, base: null, por: plat.g, off: true, ia: true, ...(plat.txt ? { txt: true } : {}), vu: ui.d })) return;
     if (!majJour(m => { (m[k] ||= []).push({ f: id, g, n: plat.n }); })) return; if (plat.id) NATIF.oublier(plat.id); fermer(); toast('Ajouté');
   },
   scan: () => { const c = $('#sc-n').value.replace(/\D/g, ''), e = c.length === 12 ? '0' + c : c; if (![8, 13].includes(e.length) || !window.Scan.cle(e)) return toast('Ce numéro n\'est pas un code-barres valide.'); parEan(e); },

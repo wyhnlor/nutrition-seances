@@ -7,11 +7,12 @@
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:Outfit,system-ui,sans-serif;line-height:1.1;margin:0;font-weight:600}
 h1{font-size:clamp(30px,5vw,42px)}h2{font-size:22px}h3{font-size:18px}p{margin:0}
-button,input,select{font:inherit;color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none;min-height:44px;padding:8px 14px;border-radius:12px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 :focus-visible{outline:3px solid var(--acc);outline-offset:2px}
-input,select{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:16px}
-label{display:grid;gap:4px;font-size:14px;color:var(--mut)}label input,label select{color:var(--ink)}
+input,select,textarea{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:16px}
+textarea{resize:vertical;line-height:1.45}
+label{display:grid;gap:4px;font-size:14px;color:var(--mut)}label input,label select,label textarea{color:var(--ink)}
 .in{max-width:1080px;margin:auto;padding-inline:16px}
 header{background:var(--band);color:var(--on)}
 header .in{padding-top:12px}

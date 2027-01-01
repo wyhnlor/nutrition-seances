@@ -177,11 +177,21 @@
 
   // ---- Plat estimé par Claude à partir d'une photo ----
   const PLAT = NUT.filter(n => !['sel', 'agm', 'agp'].includes(n.k));
-  const demandePlat = (texte, g, vegan, main) => `Estime ce que contient le plat de la photo, pour mon carnet de nutrition.
-${texte ? 'Ce que c\'est : ' + texte + '\n' : ''}${g ? 'Quantité mangée : ' + g + ' g. Utilise ce poids.\n' : 'Je ne connais pas le poids : estime-le.\n'}${vegan ? 'Je mange vegan : suppose des ingrédients végétaux, sauf si je dis le contraire.\n' : ''}Si une main est visible à côté du plat, c'est la mienne : sers-t'en comme échelle pour juger la taille et le poids. ${main > 0 ? `Elle mesure ${main} cm` : 'Compte environ 18 cm'} du pli du poignet au bout du majeur. Elle ne fait pas partie du plat.
-Une estimation grossière suffit, ne me pose pas de question. Réponds uniquement par un bloc de code JSON, sans rien autour, avec cette forme :
+  const formePlat = () => `Une estimation grossière suffit, ne me pose pas de question. Réponds uniquement par un bloc de code JSON, sans rien autour, avec cette forme :
 {"plat": "nom court", "poids_g": nombre, "remarque": "une phrase sur ce qui est le plus incertain", "v": {"kcal": nombre, "prot": nombre}}
 Dans "v", mets les quantités pour TOUTE la portion mangée (pas pour 100 g), en nombres simples, avec ces clés : ${PLAT.map(n => `${n.k} (${n.n}, ${n.u})`).join(', ')}. Laisse de côté une clé que tu ne peux vraiment pas estimer.`;
+  // Sans photo : l'appli envoie une image blanche, car l'APK et le relais attendent une image
+  const demandeTexte = (texte, g, vegan, cru) => `Estime ce que contient ce que j'ai mangé, pour mon carnet de nutrition. Je n'ai pas de photo : l'image jointe est blanche, n'en tiens pas compte et n'en parle pas.
+Ce que j'ai mangé, avec mes mots :
+«««
+${texte}
+»»»
+${g ? 'Poids total mangé : ' + g + ' g. Utilise ce poids.\n' : ''}Compte tout ce qui est cité et additionne. Respecte les quantités que je donne (grammes, cuillères, nombre, part d'une recette : ne compte alors que ma part). Pour le reste, prends une portion courante en France pour un adulte, avec l'huile ou la sauce habituelles de ce plat.
+${cru ? 'Quand je donne des grammes de pâtes, riz, céréales ou légumes secs sans préciser, c\'est le poids cru.\n' : ''}${vegan ? 'Je mange vegan : suppose des ingrédients végétaux, sauf si je dis le contraire.\n' : ''}"poids_g" est le poids de tout ce que j'ai mangé, tel que servi dans l'assiette. Dans "remarque", dis surtout quelles quantités tu as supposées. Si le texte ne parle de rien qui se mange ou se boive, laisse "v" vide.
+${formePlat()}`;
+  const demandePlat = (texte, g, vegan, main) => `Estime ce que contient le plat de la photo, pour mon carnet de nutrition.
+${texte ? 'Ce que c\'est : ' + texte + '\n' : ''}${g ? 'Quantité mangée : ' + g + ' g. Utilise ce poids.\n' : 'Je ne connais pas le poids : estime-le.\n'}${vegan ? 'Je mange vegan : suppose des ingrédients végétaux, sauf si je dis le contraire.\n' : ''}Si une main est visible à côté du plat, c'est la mienne : sers-t'en comme échelle pour juger la taille et le poids. ${main > 0 ? `Elle mesure ${main} cm` : 'Compte environ 18 cm'} du pli du poignet au bout du majeur. Elle ne fait pas partie du plat.
+${formePlat()}`;
   // Renvoie {n, g, x (pour 100 g), note} ou {err}
   const lirePlat = t => {
     t = String(t || '');
@@ -192,7 +202,7 @@ Dans "v", mets les quantités pour TOUTE la portion mangée (pas pour 100 g), en
     if (!(g > 0 && g <= 5000) || ['kcal', 'prot', 'gluc', 'lip'].some(k => v(k) == null)) return { err: 'Il manque le poids ou les calories dans cette réponse. Demande à Claude de la refaire.' };
     if (v('kcal') > g * 9.1 || v('prot') + v('gluc') + v('lip') > g * 1.05) return { err: 'Ces chiffres sont impossibles pour ce poids. Demande à Claude de les refaire.' };
     const x = NUT.map(n => { const q = n.k === 'sel' ? (v('na') == null ? null : v('na') / 400) : v(n.k); return q == null ? null : +(q * 100 / g).toPrecision(4); });
-    return { n: String(o.plat || 'Plat en photo').slice(0, 80), g, x, note: typeof o.remarque === 'string' ? o.remarque.slice(0, 300) : '' };
+    return { n: String(o.plat || 'Plat estimé').slice(0, 80), g, x, note: typeof o.remarque === 'string' ? o.remarque.slice(0, 300) : '' };
   };
 
   // ---- Étiquette lue par Claude sur une photo ----
@@ -313,5 +323,5 @@ Clés de "v" : ${CPL.map(k => `${k} (${NUT[IX[k]].n})`).join(', ')}.`;
     X('crunch', 'Crunch poulie', 'Abdos'), X('releve', 'Relevé de jambes', 'Abdos', '', 'pc'), X('gainage', 'Gainage', 'Abdos', '', 's')
   ];
 
-  root.Calc = { NUT, IX, SUIVI, kcalCible, cibles, somme, pesesCrus, bilan, etat, apportSupp, b12Equiv, iso, jour, plus, lundi, charge, rm, faites, histo, verdict, seuil, palier, conseil, suivant, enchaine, demandePlat, lirePlat, demandeEtiq, lireEtiq, demandeCompl, lireCompl, volume, MUSCLES, EXOS };
+  root.Calc = { NUT, IX, SUIVI, kcalCible, cibles, somme, pesesCrus, bilan, etat, apportSupp, b12Equiv, iso, jour, plus, lundi, charge, rm, faites, histo, verdict, seuil, palier, conseil, suivant, enchaine, demandePlat, demandeTexte, lirePlat, demandeEtiq, lireEtiq, demandeCompl, lireCompl, volume, MUSCLES, EXOS };
 })(typeof module === 'undefined' ? window : module.exports);
