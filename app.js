@@ -637,30 +637,93 @@ const planning = ({ P, suiv }, fin) => {
   for (; d <= fin; d = C.plus(d, 1)) if (js.includes(C.jour(d).getDay())) { m.set(d, k); k = (k + 1) % P.length; } return m;
 };
 const JS = [[1, 'L', 'lundi'], [2, 'M', 'mardi'], [3, 'M', 'mercredi'], [4, 'J', 'jeudi'], [5, 'V', 'vendredi'], [6, 'S', 'samedi'], [0, 'D', 'dimanche']];
-const vCalendrier = c => {
+/* ---------- Exercices reportés (profil.rep) : {e, r, s (séries), d et n (jour et nom de la séance manquée), de (séance où on l'a reporté)} ---------- */
+const reports = () => (profil().rep || []).filter(r => exo(r.e)), rangerReports = l => { const p = { ...clone(profil()), k: 'profil', rep: l }; if (!l.length) delete p.rep; return put('profil', p); };
+const ajoutReport = (l, r) => { const a = l.find(x => x.e === r.e && x.de === r.de); if (a) a.s += r.s; else l.push(r); return l; };
+const nSer = n => `${n} série${n > 1 ? 's' : ''}`;
+// Les reportés passent en premier ; un exercice déjà prévu ce jour-là reçoit les séries en plus
+const avecReports = (x, rep) => {
+  const neufs = []; for (const r of rep) { const l = x.find(l => l.e === r.e) || neufs.find(l => l.e === r.e), info = { d: r.d, n: r.n, s: r.s + (l?.rep?.s || 0) }, v = Array.from({ length: r.s }, () => ({})); if (l) { l.sets.push(...v); l.rep = info; } else neufs.push({ e: r.e, r: r.r, sets: v, rep: info }); }
+  return [...neufs, ...x];
+};
+const vReports = () => { const l = reports(), on = seances().find(s => s.on); return l.length ? `<section class="bloc"><div class="alerte rp"><h2>${l.length > 1 ? 'Exercices reportés' : 'Exercice reporté'}</h2><p>${on ? 'Pour la séance d\'après.' : `Ajouté${l.length > 1 ? 's' : ''} en premier dans ta prochaine séance.`}</p><ul>${l.map((r, i) => `<li class="row sp"><span><b>${esc(exo(r.e).n)}</b><br>${nSer(r.s)}, depuis « ${esc(r.n)} » du ${court(r.d)}</span><button data-a="repoter:${i}">Ne plus reporter</button></li>`).join('')}</ul></div></section>` : ''; };
+
+/* ---------- Repos entre les muscles : mêmes muscles deux jours de suite ---------- */
+// Jour où tombent les exercices reportés : la séance suivante, donc pas celle en cours
+const jourReports = plan => [...plan.keys()][seances().some(s => s.on) ? 1 : 0];
+const accepte = (a, b) => !!refus()['rec:' + a + '.' + b];
+const prevuX = p => p.x.map(l => ({ e: l.e, s: K.series(l) })), faitX = s => s.x.map(l => ({ e: l.e, s: (s.on ? l.sets : C.faites(l.sets)).length }));
+// Séance réellement faite la veille de d : {n, t, x}
+const veilleDe = (d, c) => { const l = tous('s').filter(s => !s.on && s.d === C.plus(d, -1)); return l.length ? { n: l.map(s => s.n).join(' + '), t: c.P[c.rang(l.at(-1))]?.id, x: l.flatMap(faitX) } : null; };
+const gene = z => z.mus.length || z.memes.length;
+// Jours prévus où un muscle n'a pas eu de jour de repos : date -> {mus, memes, ex, apres}
+const reposPrevus = (c, plan) => {
+  const m = new Map(), premier = [...plan.keys()][0], jr = jourReports(plan);
+  for (const [d, k] of plan) {
+    const p = c.P[k], h = C.plus(d, -1), q = plan.has(h) ? c.P[plan.get(h)] : null, a = q ? { n: q.n, t: q.id, x: [...prevuX(q), ...(h === jr ? reports() : [])] } : d === premier ? veilleDe(d, c) : null; if (!a || accepte(a.t, p.id)) continue;
+    const z = K.choc(a.x, [...prevuX(p), ...(d === jr ? reports() : [])], exo); if (gene(z)) m.set(d, { ...z, apres: a.n });
+  }
+  return m;
+};
+// Paires de programmes qui se suivent à un jour d'écart dans la semaine ; il faut connaître les jours d'entraînement
+const reposProg = () => { const c = faireCoach(), P = c.etat.P; return c.etat.choisis && c.s ? c.s.suites.filter(x => gene(x) && !accepte(P[x.a].id, P[x.b].id)).map(x => ({ ...x, pa: P[x.a], pb: P[x.b] })) : []; };
+const rougesDe = id => new Set(reposProg().filter(x => x.pb.id === id).flatMap(x => x.ex));
+const pourquoi = z => [z.mus.length ? z.mus.join(', ').toLowerCase() : '', z.memes.length ? 'même exercice : ' + z.memes.map(nomE).join(', ') : ''].filter(Boolean).join(' ; ');
+const vRepos = (c, prevus) => {
+  const l = reposProg(), [d, z] = [...prevus][0] || [], premier = [...planning(c, auj()).keys()][0], proche = z && d === premier && !l.some(x => x.pb.id === c.P[c.suiv]?.id) ? z : null;
+  const choix = !(profil().jours || []).length && c.P.length > 1 ? 'Choisis tes jours d\'entraînement dans le calendrier, juste en dessous : l\'appli te montrera en rouge les séances où un muscle n\'a pas assez de repos, et comment corriger.' : '';
+  if (!l.length && !proche) return choix && `<section class="bloc"><p class="carte">${choix}</p></section>`;
+  return `<section class="bloc"><div class="alerte rg"><h2>Pas assez de repos</h2>${proche ? `<p><b>Prochaine séance</b>, le lendemain de ${esc(proche.apres)} : ${pourquoi(proche)}.</p>` : ''}${l.length ? `<ul>${l.map(x => `<li><b>${esc(x.pb.n)}</b>, le lendemain de ${esc(x.pa.n)}<br>${x.ex.map(nomE).join(', ')}<small>${pourquoi(x)}</small></li>`).join('')}</ul><div class="row"><button data-a="recup">Corriger sans perdre de séries</button></div>` : choix && `<p>${choix}</p>`}</div></section>`;
+};
+let plans = [], planFait = null;
+const texteEtape = ({ m, avant: E }) => {
+  const P = E.P; if (m.t === 'ordre') return m.contenu ? m.o.map((k, i) => k === i ? '' : `<b>${esc(P[i].n)}</b> prend les exercices de ${esc(P[k].n)}`).filter(Boolean).join('<br>') : `Nouvel ordre : <b>${m.o.map(k => esc(P[k].n)).join(' → ')}</b>`;
+  return m.t === 'troc' ? `Échange <b>${nomE(P[m.p].x[m.i].e)}</b> (${esc(P[m.p].n)}) et <b>${nomE(P[m.q].x[m.j].e)}</b> (${esc(P[m.q].n)})` : texteModif(m, E);
+};
+const dlgRecup = () => {
+  const c = faireCoach(), E = c.etat, l = reposProg(), nb = E.P.reduce((t, p) => t + p.x.reduce((a, x) => a + K.series(x), 0), 0); plans = l.length ? K.corriger(E, exo) : [];
+  ouvrir(`<div><div class="row sp"><h2 id="dlg-t">Repos entre les muscles</h2><button class="sec" data-a="fermer">Fermer</button></div>
+  ${planFait ? '<div class="monte row sp"><span>Modification enregistrée.</span><button class="sec" data-a="recupannule">Annuler la modification</button></div>' : ''}
+  ${l.length ? `<div class="alerte rg"><ul>${l.map(x => `<li><b>${esc(x.pa.n)}</b>, puis <b>${esc(x.pb.n)}</b> le lendemain<br>${x.ex.map(nomE).join(', ')}<small>${pourquoi(x)}</small></li>`).join('')}</ul></div>` : '<p><b>Chaque muscle a au moins un jour de repos entre deux séances.</b></p>'}
+  ${plans.length ? `<p>${plans.length > 1 ? 'Choisis une solution. Elles gardent' : 'Cette solution garde'} tous tes exercices et tes ${nb} séries : seule leur place change.</p>` + plans.map((p, i) => { const r = p.suites.filter(x => gene(x) && !accepte(p.etat.P[x.a].id, p.etat.P[x.b].id)); return `<article class="carte avis"><h3>Solution ${i + 1}</h3><div class="monte">${p.etapes.map(e => `<p>${texteEtape(e)}</p>`).join('')}</div><p class="sm">${r.length ? '<b>Améliore, sans tout régler.</b> Il reste : ' + r.map(x => `${esc(p.etat.P[x.b].n)} après ${esc(p.etat.P[x.a].n)} (${pourquoi(x)})`).join(', ') + '.' : '<b>Règle tout.</b> Plus aucun muscle chargé deux jours de suite.'}</p><div class="row"><button class="pri" data-a="recupok:${i}">Appliquer</button></div></article>`; }).join('') : l.length ? '<p>Je ne trouve pas mieux sans enlever de séries, avec ces jours d\'entraînement. Le premier jour, arrête-toi 1 à 3 répétitions avant l\'échec : tu récupéreras plus vite.</p>' : ''}
+  ${l.length ? `<div class="row"><button class="sec" data-a="recupnon">Laisser comme ça</button></div><p class="sm mut">Le rouge disparaît ; tu pourras revoir ces alertes dans Coach.</p>` : ''}
+  ${plans.length ? '<p class="sm mut">Calculé à partir de ta prochaine séance et de tes jours d\'entraînement. Si tu sautes un jour, la suite se décale et je recalcule.</p>' : ''}
+  <p class="sm mut">S'entraîner deux jours de suite sur un muscle n'empêche pas de progresser, mais tu risques d'être moins fort le deuxième jour. Je compte un muscle à partir de 3 séries chaque jour, sans les mollets ni les abdos.</p>
+  <details><summary>Ce que disent les études</summary>${['recup', 'suite', 'freq'].map(k => K.ETUDES[k]).map(([q, rv, dit, id]) => `<p class="sm" style="margin-top:10px"><b>${q}</b>, ${rv}. ${dit} <span class="mut">PubMed ${id}</span></p>`).join('')}</details></div>`);
+};
+const appliquerPlan = i => {
+  const av = faireCoach().etat, ap = plans[i]?.etat; if (!ap) return; const avant = {}, ecrit = (id, v) => { if (!(id in avant)) avant[id] = clone(docs[id] || null); return put(id, v); };
+  for (const p of ap.P) { const q = av.P.find(q => q.id === p.id); if (JSON.stringify(q.x) !== JSON.stringify(p.x)) ecrit(p.id, { ...clone(docs[p.id]), x: clone(p.x) }); }
+  if (ap.P.some((p, k) => p.id !== av.P[k].id)) { const ids = new Set(ap.P.map(p => p.id)), file = ap.P.map(p => p.id); programmes().map(p => ids.has(p.id) ? file.shift() : p.id).forEach((id, o) => { if (docs[id].o !== o) ecrit(id, { ...clone(docs[id]), o }); }); }
+  if (JSON.stringify(ap.jours) !== JSON.stringify(av.jours)) ecrit('profil', { ...clone(profil()), k: 'profil', jours: ap.jours });
+  planFait = avant; dlgRecup(); toast('Programme modifié');
+};
+const vCalendrier = (c, prevus) => {
   const m = ui.mois, x = C.jour(m), fin = C.iso(new Date(x.getFullYear(), x.getMonth() + 1, 0, 12)), plan = planning(c, C.plus(C.lundi(fin), 6)), js = profil().jours || [], parJour = {};
   tous('s').forEach(s => { if (!s.on) (parJour[s.d] ||= []).push(s); }); const premier = [...plan.keys()][0]; let h = '';
   for (let d = C.lundi(m); d <= C.plus(C.lundi(fin), 6); d = C.plus(d, 1)) {
-    const l = parJour[d], p = l ? null : c.P[plan.get(d)], r = l ? c.P[c.rang(l.at(-1))] : null, dit = l ? 'fait : ' + l.map(s => s.n).join(', ') : p ? 'à faire : ' + p.n : '';
-    h += `<button class="cj ${l ? 'fait' : p ? d === premier ? 'suiv' : 'prevu' : ''} ${d === auj() ? 'auj' : ''} ${d.slice(0, 7) === m.slice(0, 7) ? '' : 'hm'}" data-a="jourcal:${d}" ${dit ? '' : 'disabled'} aria-label="${esc(dateFr(d) + (dit ? ', ' + dit : ''))}"><b>${+d.slice(8)}</b><small>${l ? r ? esc(etiq(r)) : '✓' : p ? esc(etiq(p)) : ''}</small></button>`;
+    const l = parJour[d], p = l ? null : c.P[plan.get(d)], r = l ? c.P[c.rang(l.at(-1))] : null, dit = l ? 'fait : ' + l.map(s => s.n).join(', ') : p ? 'à faire : ' + p.n + (prevus.has(d) ? ', pas assez de repos : ' + prevus.get(d).mus.join(', ') : '') : '';
+    h += `<button class="cj ${l ? 'fait' : p ? (prevus.has(d) ? 'court ' : '') + (d === premier ? 'suiv' : 'prevu') : ''} ${d === jourReports(plan) && reports().length ? 'rep' : ''} ${d === auj() ? 'auj' : ''} ${d.slice(0, 7) === m.slice(0, 7) ? '' : 'hm'}" data-a="jourcal:${d}" ${dit ? '' : 'disabled'} aria-label="${esc(dateFr(d) + (dit ? ', ' + dit : ''))}"><b>${+d.slice(8)}</b><small>${l ? r ? esc(etiq(r)) : '✓' : p ? esc(etiq(p)) : ''}</small></button>`;
   }
   return `<section class="bloc"><div class="row sp"><h2>Calendrier</h2><div class="row" style="gap:2px"><button class="ico" data-a="mois:-1" aria-label="Mois précédent">‹</button><b>${dateFr(m, { month: 'long', year: 'numeric' })}</b><button class="ico" data-a="mois:1" aria-label="Mois suivant">›</button></div></div>
   <div class="cal">${JS.map(([k, t, n]) => `<button class="cs" data-a="jsem:${k}" aria-pressed="${js.includes(k)}" aria-label="Je m'entraîne le ${n}">${t}</button>`).join('')}${h}</div>
-  <p class="sm mut" style="margin-top:10px"><span class="pt fait"></span> fait &nbsp; <span class="pt suiv"></span> à faire. ${js.length ? 'Si tu sautes un jour, la suite se décale toute seule.' : 'Touche les lettres des jours où tu t\'entraînes : la suite de tes séances se placera dans le calendrier.'}</p></section>`;
+  <p class="sm mut" style="margin-top:10px"><span class="pt fait"></span> fait &nbsp; <span class="pt suiv"></span> à faire${prevus.size ? ' &nbsp; <span class="pt court"></span> pas assez de repos' : ''}${reports().length ? ' &nbsp; <span class="pt rep"></span> exercice reporté' : ''}. ${js.length ? 'Si tu sautes un jour, la suite se décale toute seule.' : 'Touche les lettres des jours où tu t\'entraînes : la suite de tes séances se placera dans le calendrier.'}</p></section>`;
 };
-const vChaine = (c, on) => c.P.length ? `<section class="bloc"><h2>Mon enchaînement</h2><div class="chaine">${c.P.map((p, i) => { const enc = on && c.rang(on) === i, e = enc ? 'suiv' : i === c.suiv && !(on && c.rang(on) >= 0) ? 'suiv' : c.faits.has(i) ? 'fait' : ''; return `<button class="${e}" data-a="${enc ? 'reprendre:' + on.id : 'voirprog:' + p.id}"><b>${esc(p.n)}</b><small>${enc ? 'En cours' : e === 'suiv' ? 'À faire' : e ? '✓ Fait le ' + court(c.faits.get(i)) : 'Ensuite'}</small></button>`; }).join('')}</div></section>` : '';
+const vChaine = (c, on, prevus, mal = new Set(reposProg().map(x => x.pb.id)), proche = prevus.has([...planning(c, auj()).keys()][0])) => c.P.length ? `<section class="bloc"><h2>Mon enchaînement</h2><div class="chaine">${c.P.map((p, i) => { const enc = on && c.rang(on) === i, e = enc ? 'suiv' : i === c.suiv && !(on && c.rang(on) >= 0) ? 'suiv' : c.faits.has(i) ? 'fait' : ''; const rg = e !== 'fait' && (mal.has(p.id) || !enc && i === c.suiv && proche), rp = !on && i === c.suiv && reports().length; return `<button class="${rg ? 'court ' : ''}${e}" data-a="${enc ? 'reprendre:' + on.id : 'voirprog:' + p.id}"><b>${esc(p.n)}</b><small>${enc ? 'En cours' : e === 'suiv' ? 'À faire' : e ? '✓ Fait le ' + court(c.faits.get(i)) : 'Ensuite'}</small>${rg ? '<small><b>Peu de repos</b></small>' : ''}${rp ? `<small class="rep">+ ${rp} reporté${rp > 1 ? 's' : ''}</small>` : ''}</button>`; }).join('')}</div></section>` : '';
 /* ---------- Coach : conseils tirés d'études, à accepter ou refuser ---------- */
 const K = window.Coach, JOURS = Object.fromEntries(JS.map(([k, , n]) => [k, n]));
 let coach = null, cleCoach = '', idee = {}, annule = null; // idee : proposition affichée pour chaque conseil ; annule : documents d'avant la dernière modification acceptée
 const refus = () => profil().coach?.non || {};
 const faireCoach = () => {
   const P = programmes().filter(p => !p.hors && p.x.length), l = seances().filter(s => !s.on), js = profil().jours || [], du = C.plus(auj(), -28), rec = l.filter(s => s.d > du);
-  const cle = JSON.stringify([P, js, profil().repos, profil().rm, l.length, l[0]?.d, l[0]?.id]); if (coach && cle === cleCoach) return coach;
+  // Où on en est dans l'enchaînement : les repos dépendent du jour où tombe chaque programme
+  const ch = chaine(), d0 = C.plus(auj(), +tous('s').some(s => !s.on && s.d === auj())), k0 = P.findIndex(p => p.id === ch.P[ch.suiv]?.id), debut = js.length ? { j: (C.jour(d0).getDay() + 6) % 7, k: Math.max(0, k0) } : undefined;
+  const cle = JSON.stringify([P, js, debut, profil().repos, profil().rm, l.length, l[0]?.d, l[0]?.id]); if (coach && cle === cleCoach) return coach;
   // Sans jours choisis : le rythme des 4 dernières semaines, sinon une fois chaque programme par semaine
   const reel = rec.length >= 4 && l.at(-1).d <= du ? Math.round(rec.length / 4) : 0, n = Math.min(7, Math.max(1, js.length || reel || P.length));
   const jours = js.length ? js : { 1: [1], 2: [1, 4], 3: [1, 3, 5], 4: [1, 2, 4, 5], 5: [1, 2, 3, 4, 5], 6: [1, 2, 3, 4, 5, 6], 7: [1, 2, 3, 4, 5, 6, 0] }[n];
   const ids = new Set(P.flatMap(p => p.x.map(x => x.e))), baisses = suivis().filter(o => ids.has(o.e.id)).map(o => ({ id: o.e.id, d: o.h.at(-1).d, ...C.verdict(o.h, cleRef(o.e, o.h)) })).filter(b => b.v === 'baisse' && b.d > du);
-  const etat = { P, jours, choisis: !!js.length, repos: profil().rm === 'non' ? null : dureeRepos() };
+  const etat = { P, jours, debut, choisis: !!js.length, repos: profil().rm === 'non' ? null : dureeRepos() };
   cleCoach = cle; idee = {}; return coach = { etat, n, reel, ...K.analyser(etat, exo, [...exos().values()].filter(e => !e.off && e.m1?.length), baisses) };
 };
 const aVoir = c => c.avis.filter(a => !refus()[a.cle]);
@@ -688,7 +751,7 @@ const carteAvis = (a, E) => {
   const [t, p] = texteAvis(a, E), n = a.modifs.length, i = (idee[a.cle] || 0) % (n || 1), r = a.modifs[i], v = r?.apres?.v;
   return `<article class="carte avis"><h3>${t}</h3><p>${p}</p>
   ${r ? `<div class="monte">${texteModif(r.m, E)}.${v != null ? `<br><span class="sm">${a.sujet === 'freq' ? `${a.m} : ${f(v, 1)} fois par semaine` : `${a.m} : ${f(K.arr(a.v), 1)} → ${sr(v)} ${a.sujet === 'seance' ? 'dans cette séance' : 'par semaine'}`}</span>` : ''}</div>` : ''}
-  <div class="row">${r ? `<button class="pri" data-a="coachoui:${esc(a.cle.replaceAll(':', '|'))}">Accepter</button>` : ''}${n > 1 ? `<button class="sec" data-a="coachidee:${esc(a.cle.replaceAll(':', '|'))}">Autre idée (${i + 1}/${n})</button>` : ''}<button class="sec" data-a="coachnon:${esc(a.cle.replaceAll(':', '|'))}">${r ? 'Refuser' : 'Compris'}</button></div>
+  <div class="row">${a.sujet === 'recup' ? '<button class="pri" data-a="recup">Corriger sans perdre de séries</button>' : ''}${r ? `<button class="pri" data-a="coachoui:${esc(a.cle.replaceAll(':', '|'))}">Accepter</button>` : ''}${n > 1 ? `<button class="sec" data-a="coachidee:${esc(a.cle.replaceAll(':', '|'))}">Autre idée (${i + 1}/${n})</button>` : ''}<button class="sec" data-a="coachnon:${esc(a.cle.replaceAll(':', '|'))}">${r ? 'Refuser' : a.sujet === 'recup' ? 'Laisser comme ça' : 'Compris'}</button></div>
   <details><summary>Ce que disent les études</summary>${a.etudes.map(k => K.ETUDES[k]).map(([q, rv, dit, id]) => `<p class="sm"><b>${q}</b>, ${rv}. ${dit} <span class="mut">PubMed ${id}</span></p>`).join('')}</details></article>`;
 };
 const MAXAVIS = 5;
@@ -715,11 +778,11 @@ const accepter = k => {
 };
 const vCoach = t => { if (!t.some(p => !p.hors && p.x.length)) return ''; const n = aVoir(faireCoach()).length; return `<div class="carte avis" style="margin-top:14px"><h3>Coach</h3><p>${n ? `${n} amélioration${n > 1 ? 's' : ''} possible${n > 1 ? 's' : ''} d'après les études : repos, nombre de séries, équilibre.` : 'Tes programmes suivent les repères des études.'}</p><div class="row"><button class="${n ? 'pri' : 'sec'}" data-a="coach">${n ? 'Voir les conseils' : 'Voir l\'analyse'}</button></div></div>`; };
 const vSeances = () => {
-  const l = seances(), on = l.find(s => s.on), t = programmes(), c = chaine(), suiv = c.P[c.suiv], fin = l.filter(s => !s.on);
+  const l = seances(), on = l.find(s => s.on), t = programmes(), c = chaine(), suiv = c.P[c.suiv], fin = l.filter(s => !s.on), x = C.jour(ui.mois), prevus = reposPrevus(c, planning(c, C.plus(C.lundi(C.iso(new Date(x.getFullYear(), x.getMonth() + 1, 0, 12))), 6)));
   return `<section class="band"><div class="in" style="padding-top:20px"><h1>${on ? 'Séance en cours' : suiv ? 'Prochaine séance : ' + esc(suiv.n) : 'Prêt pour ta séance ?'}</h1><div class="row" style="margin-top:16px">${on ? `<button class="pri" style="background:var(--acc);color:#1d0d02" data-a="reprendre:${on.id}">Reprendre « ${esc(on.n)} »</button>` : ''}${!on && suiv ? `<button class="pri" style="background:var(--acc);color:#1d0d02" data-a="lancer:${suiv.id}">Commencer</button>` : ''}<button class="${on || suiv ? 'sec' : 'pri'}" ${on || suiv ? '' : 'style="background:var(--acc);color:#1d0d02"'} data-a="libre">Séance libre</button></div></div></section>
-  ${vChaine(c, on)}${vCalendrier(c)}
+  ${vReports()}${vChaine(c, on, prevus)}${vRepos(c, prevus)}${vCalendrier(c, prevus)}
   <section class="bloc"><div class="row sp"><h2>Mes programmes</h2><button class="sec" data-a="prog:">Nouveau programme</button></div>${vCoach(t)}
-  ${t.length ? `<div class="g2" style="margin-top:14px">${t.map(p => `<article class="carte"><div class="row sp"><h3>${esc(p.n)}</h3><div class="row" style="gap:2px">${p === t[0] ? '' : `<button class="ico" data-a="tmonte:${p.id}" aria-label="Avancer ${esc(p.n)} dans l'enchaînement">↑</button>`}<button class="sec" data-a="prog:${p.id}">Modifier</button></div></div>${p.hors ? '<p class="sm mut">Hors de l\'enchaînement</p>' : ''}<p class="mut sm" style="margin-top:6px">${p.x.map(x => `${esc(exo(x.e)?.n || '?')} ${x.s} × ${esc(x.r || '–')}`).join(' · ')}</p></article>`).join('')}</div>` : '<p class="mut" style="margin-top:8px">Un programme, c\'est ta séance type (Push, Jambes…) avec ses exercices et leur nombre de séries. Crée-en un par jour (Jour 1, Jour 2…) : ils s\'enchaînent ensuite tout seuls.</p>'}</section>
+  ${t.length ? `<div class="g2" style="margin-top:14px">${t.map(p => `<article class="carte"><div class="row sp"><h3>${esc(p.n)}</h3><div class="row" style="gap:2px">${p === t[0] ? '' : `<button class="ico" data-a="tmonte:${p.id}" aria-label="Avancer ${esc(p.n)} dans l'enchaînement">↑</button>`}<button class="sec" data-a="prog:${p.id}">Modifier</button></div></div>${p.hors ? '<p class="sm mut">Hors de l\'enchaînement</p>' : ''}<p class="mut sm" style="margin-top:6px">${(R => p.x.map(x => { const t = `${esc(exo(x.e)?.n || '?')} ${x.s} × ${esc(x.r || '–')}`; return R.has(x.e) ? `<b class="tr">${t}</b>` : t; }).join(' · '))(rougesDe(p.id))}</p></article>`).join('')}</div>` : '<p class="mut" style="margin-top:8px">Un programme, c\'est ta séance type (Push, Jambes…) avec ses exercices et leur nombre de séries. Crée-en un par jour (Jour 1, Jour 2…) : ils s\'enchaînent ensuite tout seuls.</p>'}</section>
   <section class="bloc"><h2>Historique</h2>${fin.length ? `<p class="mut" style="margin-top:8px">Touche une séance pour la corriger : titre, exercices, répétitions.</p><ul class="liste">${fin.slice(0, 60).map(s => `<li><button class="li" data-a="reprendre:${s.id}"><span>${esc(s.n)}<small>${dateFr(s.d)} · ${s.x.map(x => esc(exo(x.e)?.n || '?')).slice(0, 4).join(', ')}${s.x.length > 4 ? '…' : ''}</small></span><span>${nbSets(s)} série${nbSets(s) > 1 ? 's' : ''}<small>${f(tonnage(s), 0)} kg</small></span></button></li>`).join('')}</ul>` : '<p class="mut" style="margin-top:8px">Tes séances terminées apparaîtront ici.</p>'}</section>`;
 };
 const precedente = (eid, s) => seances().find(o => !o.on && o.id !== s.id && o.d <= s.d && o.x.some(l => l.e === eid && C.faites(l.sets).length));
@@ -747,17 +810,19 @@ const majCibles = i => { const l = brouillon.x[i], cs = conseils(l, brouillon), 
 const minSec = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 const txtSet = (q, type) => type === 's' ? f(+q.r, 0) + ' s' : type === 'pc' ? `${+q.kg ? '+' + f(+q.kg, 2) + ' × ' : ''}${q.r} rép.` : `${f(+q.kg || 0, 2)} × ${q.r}`;
 const vSeance = () => {
-  const s = brouillon;
+  const s = brouillon, ch = s.on ? chaine() : null, hier = ch && veilleDe(s.d, ch), z = hier && !accepte(hier.t, s.t) ? K.choc(hier.x, faitX(s), exo) : null, rouge = new Set(z?.ex), ici = s.on ? reports().filter(r => r.de === s.id) : [];
+  const noteRepos = e => { const m = z.mus.filter(m => e.m1.includes(m) || e.m2?.includes(m)); return `<p class="bande rg"><b>Peu de repos.</b> ${z.memes.includes(e.id) ? 'Tu as déjà fait cet exercice hier' : `Déjà travaillé hier : ${m.join(', ').toLowerCase()}`} (${esc(hier.n)}). Garde 2 répétitions en réserve, ou reporte-le.</p>`; };
   return `<section class="bloc"><div class="row sp"><button class="sec" data-a="quitter">‹ Retour</button>${s.on ? '<button class="pri" data-a="finir">Terminer la séance</button>' : '<span class="mut">Modifications enregistrées au fil de la saisie</span>'}</div>
   <div class="g2" style="margin-top:16px"><label>Titre de la séance<input id="se-n" data-i="n" value="${esc(s.n)}"></label><label>Date<input id="se-d" data-i="d" type="date" value="${s.d}"></label></div>${s.on ? `<div class="chips" style="margin-top:14px"><button data-a="dyn" aria-pressed="${profil().dyn !== false}">Objectif en direct</button><button data-a="reglerepos">Repos : ${profil().rm === 'non' ? 'aucun' : minSec(dureeRepos())}</button></div>` : ''}
   ${s.x.map((l, i) => {
     const e = exo(l.e) || { n: 'Exercice supprimé', type: 'kg', m1: [] }, p = setsPrec(l.e, s), d = precedente(l.e, s), sec = e.type === 's', cs = conseils(l, s);
-    return `<article class="exo"><div class="row sp"><div><h3>${esc(e.n)}</h3><p class="sm mut">${e.m1.join(', ')}${l.r ? ' · objectif ' + esc(l.r) + (sec ? ' s' : ' rép.') : ''}${d ? ' · dernière fois le ' + court(d.d) : ''}</p></div>
+    return `<article class="exo ${s.on && l.rep ? 'rp' : rouge.has(l.e) ? 'rg' : ''}">${l.rep ? `<p class="bande rp"><b>Reporté</b> : ${l.rep.s < l.sets.length ? nSer(l.rep.s) + ' en plus, ' : ''}depuis « ${esc(l.rep.n)} » du ${court(l.rep.d)}</p>` : ''}${rouge.has(l.e) ? noteRepos(e) : ''}<div class="row sp"><div><h3>${esc(e.n)}</h3><p class="sm mut">${e.m1.join(', ')}${l.r ? ' · objectif ' + esc(l.r) + (sec ? ' s' : ' rép.') : ''}${d ? ' · dernière fois le ' + court(d.d) : ''}</p></div>
     <div class="row" style="gap:2px"><button class="ico" data-a="xhaut:${i}" aria-label="Monter" ${i ? '' : 'disabled style="opacity:.3"'}>↑</button><button class="sec" data-a="xmodif:${i}">Modifier</button><button class="ico" data-a="xoter:${i}" aria-label="Retirer l'exercice">✕</button></div></div><div data-ph="${i}">${phraseDe(l, s, e, cs)}</div>
     <div class="sets"><div class="set ${sec ? 'pc0' : ''}"><span class="tete">N°</span><span class="tete">Avant</span>${sec ? '' : `<span class="tete">${e.type === 'pc' ? 'Lest kg' : 'Kg'}</span>`}<span class="tete">${sec ? 'Secondes' : 'Rép.'}</span><span class="tete">Fait</span><span></span></div>
     ${l.sets.map((q, j) => { const a = cibleDe(l, s, j, cs); return `<div class="set ${sec ? 'pc0' : ''} ${q.ok ? 'fait' : ''}" data-s="${i}:${j}"><span class="tete">${j + 1}</span><span class="tete">${p[j] ? txtSet(p[j], e.type) : '–'}</span>${sec ? '' : `<input id="kg-${i}-${j}" data-c="kg" ${a?.haut ? 'class="haut"' : ''} inputmode="decimal" aria-label="Poids série ${j + 1}" placeholder="${a && +a.kg ? f(+a.kg, 2) : e.type === 'pc' ? '0' : ''}" value="${q.kg ?? ''}">`}<input id="r-${i}-${j}" data-c="r" inputmode="numeric" aria-label="Répétitions série ${j + 1}" placeholder="${a ? a.r : ''}" value="${q.r ?? ''}"><button class="chk" data-a="chk:${i}:${j}" aria-label="Série ${j + 1} faite" aria-pressed="${!!q.ok}">✓</button><button class="x" data-a="soter:${i}:${j}" aria-label="Supprimer la série ${j + 1}">✕</button></div>`; }).join('')}</div>
-    <button class="sec" style="margin-top:10px" data-a="splus:${i}">Ajouter une série</button></article>`;
+    <div class="row" style="margin-top:10px"><button class="sec" data-a="splus:${i}">Ajouter une série</button>${s.on && l.sets.some(q => !q.ok) ? `<button class="sec trp" data-a="reporter:${i}">Pas le temps : reporter</button>` : ''}</div></article>`;
   }).join('')}
+  ${ici.length ? `<div class="alerte rp" style="margin-top:14px"><h3>Reporté à la séance d'après</h3><ul>${ici.map(r => `<li class="row sp"><span><b>${esc(exo(r.e).n)}</b><br>${nSer(r.s)}</span><button data-a="remettre:${r.e}">Remettre ici</button></li>`).join('')}</ul></div>` : ''}
   <div class="row" style="margin-top:18px"><button class="pri" data-a="xplus">Ajouter un exercice</button>${s.x.length ? '<button class="sec" data-a="enprog">Garder comme programme</button>' : ''}<button class="dang" data-a="ssuppr" style="margin-left:auto">Supprimer la séance</button></div>
   <p class="sm mut" style="margin-top:14px">« Avant » montre ta dernière séance. Les chiffres dans les cases sont l'objectif du jour, en orange quand le poids monte. Touche ✓ si tu l'as atteint, sinon écris ce que tu as vraiment fait, poids compris. Seules les séries cochées comptent.</p></section>`;
 };
@@ -942,7 +1007,8 @@ const dlgRepos = () => { const m = profil().rm || 'appli', d = dureeRepos(); ouv
   ${NATIF?.minuteurTel ? '<button type="button" class="sec" data-a="minuteurtel">Lancer le minuteur du téléphone maintenant</button>' : ''}${pied()}</form>`); };
 
 /* ---------- Actions ---------- */
-const nouvelle = (n, x, t) => { const s = { k: 's', id: 's-' + uid(), n, d: auj(), t0: Date.now(), on: true, pc: +profil().poids || 70, x, ...(t ? { t } : {}) }; if (put(s.id, s)) { brouillon = clone(s); rendre(); scrollTo(0, 0); } };
+// repris : reports placés dans cette séance, rendus si on la supprime avant la fin
+const nouvelle = (n, x, t) => { const rep = clone(reports()); x = avecReports(x, rep); const s = { k: 's', id: 's-' + uid(), n, d: auj(), t0: Date.now(), on: true, pc: +profil().poids || 70, x, ...(t ? { t } : {}), ...(rep.length ? { repris: rep } : {}) }; if (put(s.id, s)) { if (rep.length) rangerReports([]); brouillon = clone(s); rendre(); scrollTo(0, 0); } };
 const rempl = (i, j) => { const l = brouillon.x[i], p = setsPrec(l.e, brouillon), c = conseils(l, brouillon), n = Math.min(j, p.length - 1), q = l.sets[j], a = cibleDe(l, brouillon, j, c); if (a?.de) { if (q.r == null || q.r === '') q.r = a.r; if ((q.kg == null || q.kg === '') && a.kg) q.kg = a.kg; } else if (a) { const libre = q.kg == null || q.kg === ''; if (q.r == null || q.r === '') q.r = libre || +q.kg === a.kg ? a.r : +p[n].r; if (libre && a.kg) q.kg = a.kg; } return q; };
 const confirme = (t, act, mot) => ouvrir(`<div><h2 id="dlg-t">${t}</h2><div class="row"><button class="pri" style="background:var(--bas);color:light-dark(#fff,#1a0505)" data-a="${act}">${mot}</button><button class="sec" data-a="fermer">Annuler</button></div></div>`);
 let aImporter = null;
@@ -997,21 +1063,36 @@ const A = {
   relais: () => { repasCible = null; dlgRelais(); }, delier: () => { NATIF.delier(); toast('Téléphone détaché du PC'); fermer(); },
   voir: id => { const p = attentes().find(x => x.id === id); if (p?.fiche) return dlgFiche(p); if (p?.compl) return dlgCompl(p); if (!p?.plat) return; ui.d = p.d; repasCible = p.r; dlgPlat({ ...p.plat, id, txt: p.type === 'txt' }); }, relancer: id => { NATIF.relancer(id); rendre(); }, oublier: id => { NATIF.oublier(id); rendre(); },
   scan: scanner, lampe: async () => { const b = $('#sc-l'), on = b.getAttribute('aria-pressed') !== 'true'; try { await flux.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }); b.setAttribute('aria-pressed', on); b.textContent = on ? 'Éteindre' : 'Lampe'; } catch { toast('La lampe ne répond pas.'); } }, magasin, ean: parEan, neufean: e => dlgProduit({ n: '', o: {}, ean: e }), majok: () => { sauver(true); NATIF.appliquer(); }, majver: () => { const r = $('#maj-r').value.trim(); if (!NATIF.depot(r)) return toast('Écris-le sous la forme compte/depot.'); toast(r ? 'Recherche de mise à jour…' : 'Mises à jour coupées'); },
-  libre: () => nouvelle('Séance du ' + dateFr(auj(), { weekday: 'long' }), []), lancer: id => { const t = docs[id]; if (dlg.open) fermer(); nouvelle(t.n, t.x.map(x => ({ e: x.e, r: x.r, sets: Array.from({ length: Math.max(1, +x.s || 1) }, () => ({})) })), id); },
+  libre: () => nouvelle('Séance du ' + dateFr(auj(), { weekday: 'long' }), []),
+  reporter: i => {
+    const s = brouillon, l = s.x[+i], ok = C.faites(l.sets), n = l.sets.length - ok.length; if (!n) return toast('Toutes les séries sont faites.');
+    if (!rangerReports(ajoutReport(clone(reports()), { e: l.e, r: l.r || '', s: n, d: l.rep?.d || s.d, n: l.rep?.n || s.n, de: s.id, ...(l.rep ? { v: 1 } : {}) }))) return;
+    if (ok.length) l.sets = ok; else s.x.splice(+i, 1); put(s.id, clone(s)); rendre(); toast(`${exo(l.e).n} : ${nSer(n)} à la prochaine séance`);
+  },
+  remettre: e => {
+    const s = brouillon, r = reports().find(r => r.e === e && r.de === s.id); if (!r || !rangerReports(reports().filter(x => x !== r))) return; const l = s.x.find(l => l.e === e), v = Array.from({ length: r.s }, () => ({}));
+    if (l) l.sets.push(...v); else s.x.push({ e, r: r.r, sets: v, ...(r.v ? { rep: { d: r.d, n: r.n, s: r.s } } : {}) }); put(s.id, clone(s)); rendre();
+  },
+  repoter: i => { const r = reports(); rangerReports(r.filter((_, k) => k !== +i)); rendre(); toast(exo(r[+i].e).n + ' : plus reporté'); },
+  finirrep: () => { for (let i = 0; i < brouillon.x.length;) { const n = brouillon.x.length; if (!C.faites(brouillon.x[i].sets).length && brouillon.x[i].sets.length && exo(brouillon.x[i].e)) A.reporter(i); if (brouillon.x.length === n) i++; } fermer(); A.finir(true); }, finirsans: () => { fermer(); A.finir(true); },
+  recup: () => { planFait = null; dlgRecup(); }, recupok: i => appliquerPlan(+i), recupannule: () => { for (const [id, v] of Object.entries(planFait || {})) put(id, v); planFait = null; dlgRecup(); toast('Modification annulée'); },
+  recupnon: () => { const non = { ...refus() }; for (const x of reposProg()) non['rec:' + x.pa.id + '.' + x.pb.id] = auj(); reglage({ coach: { ...profil().coach, non } }); planFait = null; fermer(); }, lancer: id => { const t = docs[id]; if (dlg.open) fermer(); nouvelle(t.n, t.x.map(x => ({ e: x.e, r: x.r, sets: Array.from({ length: Math.max(1, +x.s || 1) }, () => ({})) })), id); },
   reprendre: id => { if (dlg.open) fermer(); brouillon = clone(docs[id]); rendre(); scrollTo(0, 0); }, quitter: () => { sauver(true); brouillon = null; rendre(); },
-  finir: () => {
+  finir: sur => {
     const s = brouillon, x = s.x.map(l => ({ ...l, sets: C.faites(l.sets) })).filter(l => l.sets.length); if (!x.length) return toast('Coche au moins une série avant de terminer.');
-    clearTimeout(tSauve); tSauve = null; s.x = x; delete s.on; put(s.id, clone(s)); brouillon = null; A.reposfin(); rendre(); scrollTo(0, 0); toast(`Séance enregistrée : ${nbSets(s)} série${nbSets(s) > 1 ? 's' : ''}, ${f(tonnage(s), 0)} kg`);
+    const reste = s.x.filter(l => l.sets.length && !C.faites(l.sets).length && exo(l.e));
+    if (reste.length && sur !== true) return ouvrir(`<div><h2 id="dlg-t">${reste.length > 1 ? reste.length + ' exercices pas faits' : '1 exercice pas fait'}</h2><div class="alerte rp"><ul>${reste.map(l => `<li><b>${esc(exo(l.e).n)}</b><br>${nSer(l.sets.length)}</li>`).join('')}</ul></div><button class="pri" data-a="finirrep">Reporter à la prochaine séance</button><button class="sec" data-a="finirsans">Terminer sans reporter</button><button class="sec" data-a="fermer">Continuer ma séance</button></div>`);
+    clearTimeout(tSauve); tSauve = null; s.x = x; delete s.on; delete s.repris; put(s.id, clone(s)); brouillon = null; A.reposfin(); rendre(); scrollTo(0, 0); toast(`Séance enregistrée : ${nbSets(s)} série${nbSets(s) > 1 ? 's' : ''}, ${f(tonnage(s), 0)} kg`);
     ui.mois = auj().slice(0, 8) + '01'; rendre();
   },
-  ssuppr: () => confirme('Supprimer cette séance ? C\'est définitif.', 'ssuppr2', 'Supprimer'), ssuppr2: () => { clearTimeout(tSauve); tSauve = null; put(brouillon.id, null); brouillon = null; fermer(); },
+  ssuppr: () => confirme('Supprimer cette séance ? C\'est définitif.', 'ssuppr2', 'Supprimer'), ssuppr2: () => { clearTimeout(tSauve); tSauve = null; if (brouillon.on) { const r = reports(), l = [...(brouillon.repris || []), ...r.filter(x => x.de !== brouillon.id)]; if (r.length || l.length) rangerReports(l); } put(brouillon.id, null); brouillon = null; fermer(); },
   splus: i => { const s = brouillon.x[i].sets, d = s.at(-1); s.push(d && d.kg != null && !(direct(brouillon) && d.ok) ? { kg: d.kg } : {}); sauver(); rendre(); }, soter: (i, j) => { brouillon.x[i].sets.splice(+j, 1); sauver(); rendre(); },
   chk: (i, j) => { const q = brouillon.x[i].sets[j]; if (q.ok) q.ok = false; else { rempl(+i, +j); if (!(+q.r > 0)) return toast('Indique d\'abord les répétitions.'); q.ok = true; if (brouillon.on) repos(); } sauver(); rendre(); },
   xhaut: i => { const x = brouillon.x; i = +i; [x[i - 1], x[i]] = [x[i], x[i - 1]]; sauver(); rendre(); }, xoter: i => { brouillon.x.splice(+i, 1); sauver(); rendre(); },
   xplus: () => dlgExo(id => brouillon.x.push(brouillon.k === 's' ? { e: id, sets: (setsPrec(id, brouillon).length ? setsPrec(id, brouillon) : [1, 1, 1]).map(() => ({})) } : { e: id, s: 3, r: exo(id).type === 's' ? '45' : '8-12' })),
   xchange: i => dlgExo(id => { const l = brouillon.x[i]; l.e = id; if (l.sets && brouillon.on) l.sets = l.sets.map(() => ({})); }),
   prendre: id => { surChoix?.(id); surChoix = null; sauver(); fermer(); }, gexo: g => { filtreM = filtreM === g ? '' : g; listeExos(); },
-  voirprog: id => { const p = docs[id]; ouvrir(`<div><h2 id="dlg-t">${esc(p.n)}</h2><ul class="liste">${p.x.map(x => `<li class="li"><span>${esc(exo(x.e)?.n || '?')}</span><span>${x.s} × ${esc(x.r || '–')}</span></li>`).join('')}</ul><div class="row"><button class="pri" data-a="lancer:${id}">Commencer</button><button class="sec" data-a="prog:${id}">Modifier</button><button class="sec" data-a="fermer">Fermer</button></div></div>`); },
+  voirprog: id => { const p = docs[id], c = chaine(), suiv = c.P[c.suiv]?.id, pr = [...planning(c, auj()).keys()][0], R = new Set([...rougesDe(id), ...(id === suiv ? reposPrevus(c, planning(c, auj())).get(pr)?.ex || [] : [])]); ouvrir(`<div><h2 id="dlg-t">${esc(p.n)}</h2><ul class="liste">${id === suiv && !seances().some(s => s.on) ? reports().map(r => `<li class="li"><span class="tp"><b>${esc(exo(r.e).n)}</b><small>Reporté depuis « ${esc(r.n)} »</small></span><span>+ ${nSer(r.s)}</span></li>`).join('') : ''}${p.x.map(x => `<li class="li"><span ${R.has(x.e) ? 'class="tr"' : ''}>${R.has(x.e) ? `<b>${nomE(x.e)}</b><small>Pas assez de repos</small>` : nomE(x.e)}</span><span>${x.s} × ${esc(x.r || '–')}</span></li>`).join('')}</ul><div class="row"><button class="pri" data-a="lancer:${id}">Commencer</button><button class="sec" data-a="prog:${id}">Modifier</button><button class="sec" data-a="fermer">Fermer</button></div></div>`); },
   jourcal: d => {
     const l = seances().filter(s => !s.on && s.d === d); if (l.length === 1) return A.reprendre(l[0].id);
     if (l.length) return ouvrir(`<div><h2 id="dlg-t">${dateFr(d)}</h2><ul class="liste">${l.map(s => `<li><button class="li" data-a="reprendre:${s.id}"><span>${esc(s.n)}</span><span>${nbSets(s)} séries</span></button></li>`).join('')}</ul><button class="sec" data-a="fermer">Fermer</button></div>`);

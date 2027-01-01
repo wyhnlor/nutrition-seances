@@ -23,20 +23,31 @@
 
   // Séries par muscle dans une séance (secondaire = une demi-série)
   const charge = (x, exo) => { const o = {}; for (const l of x) { const e = exo(l.e); if (!e) continue; const m = {}; (e.m2 || []).forEach(k => m[k] = .5); e.m1.forEach(k => m[k] = 1); for (const k in m) o[k] = (o[k] || 0) + series(l) * m[k]; } return o; };
+  // Deux séances à un jour d'écart : muscles bien chargés les deux fois, exercices refaits, et exercices de la deuxième en cause
+  // L'arrière d'épaule (face pull, oiseau : classés aussi « Haut du dos ») ne gêne pas l'avant : il ne compte pas dans « Épaules » ici
+  const arriere = e => e.m1.concat(e.m2 || []).includes('Haut du dos') && e.m1.includes('Épaules');
+  const chargeRepos = (x, exo) => { const o = charge(x, exo); for (const l of x) { const e = exo(l.e); if (e && arriere(e)) o['Épaules'] -= series(l); } return o; };
+  const choc = (xa, xb, exo, ca = chargeRepos(xa, exo), cb = chargeRepos(xb, exo)) => {
+    const mus = RECUP.filter(m => Math.min(ca[m] || 0, cb[m] || 0) >= 3), memes = [...new Set(xa.map(l => l.e))].filter(e => exo(e) && xb.some(l => l.e === e)), ex = new Set(memes);
+    for (const m of mus) { const l = xb.filter(l => exo(l.e)?.m1.includes(m) && !(m === 'Épaules' && arriere(exo(l.e)))); for (const z of l.length ? l : xb.filter(l => exo(l.e)?.m2?.includes(m))) ex.add(z.e); }
+    return { mus, memes, ex: [...ex], gene: mus.reduce((s, m) => s + Math.min(ca[m], cb[m]) * .35, 0) + memes.length * 1.5 };
+  };
   // jours : numéros de jours (0 = dimanche). Le programme tourne d'une semaine sur l'autre, comme dans le calendrier.
-  const semaine = (P, jours, exo) => {
-    const n = jours.length, N = P.length, ch = P.map(p => charge(p.x, exo)), k = n / N, vol = {}, freq = {}, paires = new Map();
+  // debut : {j (jour de la semaine à partir duquel on s'entraîne, 0 = lundi), k (rang du prochain programme)} ; sans lui, le premier programme tombe le premier jour de la semaine.
+  const semaine = (P, jours, exo, debut) => {
+    const n = jours.length, N = P.length, ch = P.map(p => charge(p.x, exo)), cr = P.map(p => chargeRepos(p.x, exo)), k = n / N, vol = {}, freq = {}, paires = new Map();
     for (const o of ch) for (const m in o) { vol[m] = (vol[m] || 0) + o[m] * k; if (o[m] >= 1) freq[m] = (freq[m] || 0) + k; }
     const js = jours.map(j => (j + 6) % 7).sort((a, b) => a - b); // lundi = 0
-    for (let i = 0; i < n * N; i++) { const d = (i + 1) % n ? js[(i + 1) % n] - js[i % n] : js[0] + 7 - js[n - 1]; if (d === 1) { const c = i % N + '>' + (i + 1) % N; paires.set(c, (paires.get(c) || 0) + 1 / N); } }
+    const cran = debut ? js.findIndex(j => j >= debut.j) : 0, dec = debut ? ((debut.k - (cran < 0 ? n : cran)) % N + N) % N : 0;
+    for (let i = 0; i < n * N; i++) { const d = (i + 1) % n ? js[(i + 1) % n] - js[i % n] : js[0] + 7 - js[n - 1]; if (d === 1) { const c = (i + dec) % N + '>' + (i + 1 + dec) % N; paires.set(c, (paires.get(c) || 0) + 1 / N); } }
     const suites = [...paires].map(([c, part]) => {
-      const [a, b] = c.split('>').map(Number), mus = RECUP.filter(m => Math.min(ch[a][m] || 0, ch[b][m] || 0) >= 3), memes = [...new Set(P[a].x.map(l => l.e))].filter(e => P[b].x.some(l => l.e === e));
-      return { a, b, part, mus, memes, gene: (mus.reduce((s, m) => s + Math.min(ch[a][m], ch[b][m]) * .35, 0) + memes.length * 1.5) * part };
+      const [a, b] = c.split('>').map(Number), z = choc(P[a].x, P[b].x, exo, cr[a], cr[b]);
+      return { a, b, part, ...z, gene: z.gene * part };
     });
     return { ch, vol, freq, suites, k };
   };
-  const note = (P, jours, exo) => {
-    const s = semaine(P, jours, exo); let t = 0;
+  const note = (P, jours, exo, debut) => {
+    const s = semaine(P, jours, exo, debut); let t = 0;
     for (const m of SUIVIS) { const v = s.vol[m] || 0; t += Math.max(0, BAS - v) + (m === 'Triceps' ? 0 : Math.max(0, v - HAUT) * .5) + ((s.freq[m] || 0) < 1.5 && v > 0 ? .5 : 0); }
     for (const o of s.ch) for (const m in o) t += Math.max(0, o[m] - SEANCE);
     for (const p of P) t += Math.max(0, p.x.reduce((a, l) => a + series(l), 0) - 18) * .5;
@@ -52,20 +63,63 @@
     if (m.t === 'ajout') x.push({ e: m.e, s: m.s, r: m.r });
     if (m.t === 'remplace') x[m.i] = { e: m.e, s: m.s, r: m.r };
     if (m.t === 'depl') P[m.q].x.push(...x.splice(m.i, 1));
+    if (m.t === 'troc') [P[m.p].x[m.i], P[m.q].x[m.j]] = [P[m.q].x[m.j], P[m.p].x[m.i]];
+    if (m.t === 'ordre') o.P = m.contenu ? P.map((p, i) => ({ ...p, x: P[m.o[i]].x })) : m.o.map(i => P[i]);
     if (m.t === 'tri') P[m.p].x = m.o.map(i => x[i]);
     if (m.t === 'echange') { if (m.contenu) [P[m.p].x, P[m.q].x] = [P[m.q].x, P[m.p].x]; else [P[m.p], P[m.q]] = [P[m.q], P[m.p]]; }
+    // Nouvel ordre : le prochain programme est celui qui suit le dernier fait
+    if (etat.debut && o.P.some((p, i) => p.id !== etat.P[i].id)) { const N = o.P.length, fait = etat.P[(etat.debut.k - 1 + N) % N].id; o.debut = { ...etat.debut, k: (o.P.findIndex(p => p.id === fait) + 1) % N }; }
     if (m.t === 'jours') o.jours = m.j;
     if (m.t === 'repos') o.repos = m.s;
     return o;
   };
 
   const combis = n => { const r = []; for (let b = 0; b < 128; b++) { const l = [...Array(7).keys()].filter(i => b >> i & 1); if (l.length === n) r.push(l); } return r; };
+  const permuts = l => l.length < 2 ? [l] : l.flatMap((x, i) => permuts([...l.slice(0, i), ...l.slice(i + 1)]).map(r => [x, ...r]));
+  /* Corrige les repos trop courts sans toucher au nombre de séries : changer l'ordre des séances, déplacer ou échanger des exercices, changer de jours.
+     Rend au plus 3 plans {etapes: [{m, avant (état où l'étape s'applique)}], etat, gene, suites}, le meilleur d'abord. */
+  const corriger = (etat, exo) => {
+    const P = etat.P.filter(p => p.x.length), dep = { ...etat, P }, N = P.length; if (!N || !etat.jours.length) return [];
+    const total = s => s.suites.reduce((t, x) => t + x.gene, 0), taille = p => p.x.reduce((t, l) => t + series(l), 0);
+    const juge = e => { const n = note(e.P, e.jours, exo, e.debut), g = total(n.s); return { e, g, n: n.t + g * 3, s: n.s }; }, base = juge(dep); if (base.g < .01) return [];
+    const faire = (j, m) => ({ ...juge(appliquer(j.e, m)), etapes: [...(j.etapes || []), { m, avant: j.e }] });
+    const ordre = j => {
+      const contenu = P.every(nus), tout = contenu && N < 7, rangs = P.map((_, i) => i); if (N < 3 || N > 7) return null;
+      return (tout ? permuts(rangs) : permuts(rangs.slice(1)).map(o => [0, ...o])).filter(o => o.some((k, i) => k !== i)).map(o => ({ r: faire(j, { t: 'ordre', o, contenu }), c: o.filter((k, i) => k !== i).length * .2 + (contenu && etat.debut?.k && o.some((k, i) => i < etat.debut.k !== k < etat.debut.k) ? .8 : 0) })) // évite d'échanger une séance déjà faite de ce tour avec une qui reste à faire
+        .filter(x => x.r.g < j.g - .01).sort((a, b) => a.r.n + a.c - b.r.n - b.c)[0]?.r;
+    };
+    const coin = (p, e, sauf) => p.x.some(l => l !== sauf && (C.MUSCLES.find(g => g[1].includes(e.m1[0])) || [0, []])[1].some(m => exo(l.e)?.m1.includes(m))) ? 0 : .5;
+    // Un changement d'exercice à la fois, tant que ça améliore
+    const bouger = j => {
+      for (let k = 0; k < 5 && j.g > .01; k++) {
+        const Q = j.e.P, l = [];
+        for (const x of j.s.suites) if (x.gene > 0) for (const p of new Set([x.a, x.b])) Q[p].x.forEach((z, i) => {
+          const e = exo(z.e); if (!e || !(x.memes.includes(z.e) || [...e.m1, ...(e.m2 || [])].some(m => x.mus.includes(m)))) return;
+          Q.forEach((r, q) => {
+            if (q === p || r.x.some(y => y.e === z.e)) return;
+            if (Q[p].x.length > 2) l.push([{ t: 'depl', p, i, q }, .6 + coin(r, e) + Math.max(0, taille(r) + series(z) - taille(Q[p]) + series(z)) * .12]);
+            r.x.forEach((y, n) => { const f = exo(y.e); if (f && !Q[p].x.some(w => w.e === y.e)) l.push([{ t: 'troc', p, i, q, j: n }, .6 + coin(r, e, y) + coin(Q[p], f, z) + Math.abs(series(y) - series(z)) * .12]); });
+          });
+        });
+        const vus = new Set(), m = l.filter(([m]) => { const c = JSON.stringify(m); return !vus.has(c) && vus.add(c); }).map(([m, c]) => ({ r: faire(j, m), c })).filter(x => x.r.g < j.g - .01 && x.r.n + x.c < j.n).sort((a, b) => a.r.n + a.c - b.r.n - b.c)[0]; if (!m) break;
+        j = m.r;
+      }
+      return j.etapes ? j : null;
+    };
+    const jours = j => {
+      if (!etat.choisis || etat.jours.length > 6) return null;
+      return combis(etat.jours.length).map(d => ({ r: faire(j, { t: 'jours', j: d }), c: d.filter(k => !etat.jours.includes(k)).length * .5 })).filter(x => x.r.g < j.g - .01).sort((a, b) => a.r.n + a.c - b.r.n - b.c)[0]?.r;
+    };
+    const o = ordre(base), d = jours(base), l = [o, bouger(base), d, o && o.g > .01 && bouger(o), d && d.g > .01 && bouger(d)].filter(Boolean), vus = new Set();
+    return l.sort((a, b) => a.g - b.g > .3 ? 1 : b.g - a.g > .3 ? -1 : a.etapes.length - b.etapes.length || a.n - b.n).filter(r => { const c = JSON.stringify([r.e.P.map(p => [p.id, p.x]), r.e.jours]); return !vus.has(c) && vus.add(c); }).filter((r, i, t) => r.g < t[0].g + .3 || r.etapes.length < t[0].etapes.length).slice(0, 3)
+      .map(r => ({ etapes: r.etapes, etat: r.e, gene: r.g, suites: r.s.suites.filter(x => x.gene > .01) }));
+  };
   /* etat : {P: programmes, jours, choisis (jours réellement réglés), repos (s ou null)} ; exo : id -> exercice ; tous : exercices proposables ;
      baisses : [{id, e, d}] exercices en recul (e en %, d : dernière séance). Rend une liste d'avis, le plus utile d'abord : {cle, sujet, etudes, modifs: [{m, avant, apres}], ...} */
   const analyser = (etat, exo, tous, baisses = []) => {
     const P = etat.P.filter(p => p.x.length); if (!P.length || !etat.jours.length) return { avis: [], s: null };
     tous = tous.filter(e => !e.m1.includes('Lombaires') || P.some(p => p.x.some(l => l.e === e.id))); // le soulevé de terre ne s'improvise pas
-    etat = { ...etat, P }; const base = note(P, etat.jours, exo), s = base.s, avis = [];
+    etat = { ...etat, P }; const base = note(P, etat.jours, exo, etat.debut), s = base.s, avis = [];
     // Un ajout va de préférence dans une séance qui travaille déjà ce coin du corps, et plutôt avec un exercice simple
     const voisins = m => (C.MUSCLES.find(g => g[1].includes(m)) || [0, [m]])[1];
     const loin = (p, e) => (voisins(e.m1[0]).some(k => (s.ch[p][k] || 0) >= 1) ? 0 : 3) + (poly(e) ? .8 : 0) + (e.m1.includes('Lombaires') ? 2.5 : 0), rep = e => e.type === 's' ? '45' : ['Mollets', 'Abdos'].includes(e.m1[0]) ? '10-15' : '8-12';
@@ -73,7 +127,7 @@
     // Garde les modifications qui règlent le problème sans en créer un pire ailleurs
     const trier = (modifs, mesure, cle = m => m.t + m.p + (m.e ?? '') + (m.i ?? '') + (m.q ?? '')) => {
       const a = mesure(etat, base.s), vus = new Set();
-      return modifs.map(m => { const e = appliquer(etat, m), n = note(e.P, e.jours, exo), b = mesure(e, n.s); return { m, avant: a, apres: b, note: n.t + cout(m) }; })
+      return modifs.map(m => { const e = appliquer(etat, m), n = note(e.P, e.jours, exo, e.debut), b = mesure(e, n.s); return { m, avant: a, apres: b, note: n.t + cout(m) }; })
         .filter(r => r.apres.g < a.g - .01 && r.note < base.t - .05).sort((x, y) => x.note - y.note).filter(r => { const c = cle(r.m); return !vus.has(c) && vus.add(c); }).slice(0, 5);
     };
     const lignes = f => P.flatMap((p, pi) => p.x.flatMap((l, i) => exo(l.e) && f(exo(l.e), l, pi) ? [{ p: pi, i, l }] : []));
@@ -83,13 +137,8 @@
     // 1. Mêmes muscles deux jours de suite
     for (const x of s.suites) {
       if (!x.mus.length && !x.memes.length) continue;
-      const ia = P[x.a].id, ib = P[x.b].id, gene = (e, r) => ({ g: r.suites.reduce((t, y) => t + y.gene, 0) });
-      const echanges = []; for (let p = 0; p < P.length; p++) for (let q = p + 1; q < P.length; q++) echanges.push({ t: 'echange', p, q, contenu: P.every(nus) });
-      const jours = etat.choisis && etat.jours.length < 7 ? combis(etat.jours.length).map(j => ({ t: 'jours', j })) : [];
-      const conc = lignes((e, l, pi) => (pi === x.a || pi === x.b) && (x.memes.includes(l.e) || e.m1.some(m => x.mus.includes(m))));
-      const autre = conc.flatMap(({ p, i, l }) => tous.filter(e => !x.mus.includes(e.m1[0]) && !P[p].x.some(z => z.e === e.id) && !(exo(l.e).m1.includes(e.m1[0]))).map(e => ({ t: 'remplace', p, i, e: e.id, s: series(l) || 3, r: rep(e) })));
-      const tr = (l, c) => trier(l, gene, c), r = [...tr(autre, m => m.e).slice(0, 3), ...tr(jours).slice(0, 2), ...tr(echanges).slice(0, 2), ...tr(deplacer(conc)).slice(0, 2)].sort((a, b) => a.note - b.note);
-      avis.push({ cle: 'rec:' + [ia, ib].join('.'), sujet: 'recup', a: x.a, b: x.b, mus: x.mus, memes: x.memes, poids: 6 + x.gene * 2 + x.memes.length, modifs: r, etudes: ['recup', 'suite', 'echec'] });
+      const ia = P[x.a].id, ib = P[x.b].id;
+      avis.push({ cle: 'rec:' + [ia, ib].join('.'), sujet: 'recup', a: x.a, b: x.b, mus: x.mus, memes: x.memes, poids: 6 + x.gene * 2 + x.memes.length, modifs: [], etudes: ['recup', 'suite', 'echec'] });
     }
     // 2. Trop de séries d'un muscle dans une séance
     s.ch.forEach((o, p) => SUIVIS.forEach(m => {
@@ -127,5 +176,5 @@
     // Un conseil sans modification possible n'aide pas, sauf récupération et recul. Deux alertes de récupération au plus : les autres changent dès que tu acceptes.
     let rec = 0; return { avis: avis.sort((a, b) => b.poids - a.poids).filter(a => a.sujet === 'recup' ? ++rec <= 2 : a.modifs.length || a.sujet === 'baisse'), s };
   };
-  root.Coach = { ETUDES, SUIVIS, BAS, HAUT, SEANCE, semaine, note, appliquer, analyser, arr, series };
+  root.Coach = { choc, corriger, ETUDES, SUIVIS, BAS, HAUT, SEANCE, semaine, note, appliquer, analyser, arr, series };
 })(typeof module === 'undefined' ? window : module.exports);
